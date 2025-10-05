@@ -72,7 +72,7 @@
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <IncludePath>C:\sdl\SDL2-2.32.8\include;C:\sdl\SDL2_mixer-2.8.0\include;C:\GL\GLAD\include;C:\GL\glfw-3.4.bin.WIN64\include;C:\GL\freetype\include;C:\bullet\src;$(IncludePath)</IncludePath>
-    <LibraryPath>C:\sdl\SDL2-2.32.8\lib\x64;C:\sdl\SDL2_mixer-2.8.0\lib\x64;C:\GL\glfw-3.4.bin.WIN64\lib-vc2022;C:\GL\freetype\lib;C:\bullet\lib;$(LibraryPath)</LibraryPath>
+    <LibraryPath>C:\sdl\SDL2-2.32.8\lib\x64;C:\sdl\SDL2_mixer-2.8.0\lib\x64;C:\GL\glfw-3.4.bin.WIN64\lib-vc2022;C:\GL\freetype\lib;C:\bullet\lib\Debug;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
@@ -114,7 +114,7 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>SDL2.lib;SDL2main.lib;SDL2_mixer.lib;opengl32.lib;glfw3.lib;glfw3dll.lib;freetype.lib;BulletDynamics_Debug.lib;BulletCollision_Debug.lib;LinearMath_Debug.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>SDL2.lib;SDL2main.lib;SDL2_mixer.lib;opengl32.lib;glfw3_mt.lib;freetype.lib;BulletDynamics_Debug.lib;BulletCollision_Debug.lib;LinearMath_Debug.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
