@@ -8,19 +8,32 @@
 #include <btBulletDynamicsCommon.h>
 
 // Window dimensions
-const unsigned int SCR_WIDTH = 800;
-const unsigned int SCR_HEIGHT = 600;
+unsigned int SCR_WIDTH = 800;
+unsigned int SCR_HEIGHT = 600;
 
 // Camera
-glm::vec3 cameraPos = glm::vec3(0.0f, 2.0f, 8.0f);
+glm::vec3 cameraPos = glm::vec3(0.0f, 5.0f, 15.0f);
 glm::vec3 cameraFront = glm::vec3(0.0f, 0.0f, -1.0f);
 glm::vec3 cameraUp = glm::vec3(0.0f, 1.0f, 0.0f);
+glm::vec3 cameraRight = glm::vec3(1.0f, 0.0f, 0.0f);
+
+// Mouse look
+bool firstMouse = true;
+float yaw = -90.0f;   // Yaw is initialized to -90.0 degrees since a yaw of 0.0 results in a direction vector pointing to the right
+float pitch = 0.0f;
+float lastX = SCR_WIDTH / 2.0f;
+float lastY = SCR_HEIGHT / 2.0f;
+float fov = 45.0f;
+
+// Mouse picking
+bool mousePressed = false;
+bool mouseRightPressed = false;
 
 // Timing
 float deltaTime = 0.0f;
 float lastFrame = 0.0f;
 
-// Simple physics world management
+// Physics world management
 struct PhysicsWorld {
     btDefaultCollisionConfiguration* collisionConfig;
     btCollisionDispatcher* dispatcher;
@@ -28,47 +41,33 @@ struct PhysicsWorld {
     btSequentialImpulseConstraintSolver* solver;
     btDiscreteDynamicsWorld* dynamicsWorld;
 
+    std::vector<btRigidBody*> rigidBodies;
     btRigidBody* groundBody;
-    btRigidBody* cubeBody;
+    btRigidBody* pickedBody = nullptr;
+    btTypedConstraint* pickConstraint = nullptr;
+    float pickDistance = 0.0f;
 
     bool initialized;
 
     PhysicsWorld() : collisionConfig(nullptr), dispatcher(nullptr), broadphase(nullptr),
         solver(nullptr), dynamicsWorld(nullptr), groundBody(nullptr),
-        cubeBody(nullptr), initialized(false) {
+        initialized(false) {
     }
 
     bool init() {
         std::cout << "Initializing Bullet Physics..." << std::endl;
 
         try {
-            // 1. Collision configuration
             collisionConfig = new btDefaultCollisionConfiguration();
-            if (!collisionConfig) throw std::runtime_error("Failed to create collision configuration");
-
-            // 2. Dispatcher
             dispatcher = new btCollisionDispatcher(collisionConfig);
-            if (!dispatcher) throw std::runtime_error("Failed to create dispatcher");
-
-            // 3. Broadphase
             broadphase = new btDbvtBroadphase();
-            if (!broadphase) throw std::runtime_error("Failed to create broadphase");
-
-            // 4. Constraint solver
             solver = new btSequentialImpulseConstraintSolver();
-            if (!solver) throw std::runtime_error("Failed to create solver");
-
-            // 5. Dynamics world
             dynamicsWorld = new btDiscreteDynamicsWorld(dispatcher, broadphase, solver, collisionConfig);
-            if (!dynamicsWorld) throw std::runtime_error("Failed to create dynamics world");
 
             dynamicsWorld->setGravity(btVector3(0, -9.81, 0));
 
-            // Create ground
             createGround();
-
-            // Create cube
-            createCube();
+            createObjects();
 
             initialized = true;
             std::cout << "Bullet Physics initialized successfully!" << std::endl;
@@ -91,20 +90,156 @@ struct PhysicsWorld {
         dynamicsWorld->addRigidBody(groundBody);
     }
 
-    void createCube() {
-        btCollisionShape* cubeShape = new btBoxShape(btVector3(0.5, 0.5, 0.5));
-        btDefaultMotionState* cubeMotionState = new btDefaultMotionState(
-            btTransform(btQuaternion(0, 0, 0, 1), btVector3(0, 5, 0)));
+    void createObjects() {
+        // Create 4 cubes
+        for (int i = 0; i < 4; ++i) {
+            btCollisionShape* cubeShape = new btBoxShape(btVector3(0.5, 0.5, 0.5));
+            btDefaultMotionState* cubeMotionState = new btDefaultMotionState(
+                btTransform(btQuaternion(0, 0, 0, 1), btVector3(i * 2.0f - 3.0f, 8 + i * 1.0f, 0)));
 
-        btScalar mass = 1.0f;
-        btVector3 cubeInertia(0, 0, 0);
-        cubeShape->calculateLocalInertia(mass, cubeInertia);
+            btScalar mass = 1.0f;
+            btVector3 cubeInertia(0, 0, 0);
+            cubeShape->calculateLocalInertia(mass, cubeInertia);
 
-        btRigidBody::btRigidBodyConstructionInfo cubeCI(mass, cubeMotionState, cubeShape, cubeInertia);
-        cubeBody = new btRigidBody(cubeCI);
-        cubeBody->setRestitution(0.5f);
+            btRigidBody::btRigidBodyConstructionInfo cubeCI(mass, cubeMotionState, cubeShape, cubeInertia);
+            btRigidBody* cubeBody = new btRigidBody(cubeCI);
+            cubeBody->setRestitution(0.3f);
+            cubeBody->setFriction(0.5f);
 
-        dynamicsWorld->addRigidBody(cubeBody);
+            dynamicsWorld->addRigidBody(cubeBody);
+            rigidBodies.push_back(cubeBody);
+        }
+
+        // Create sphere
+        btCollisionShape* sphereShape = new btSphereShape(1.0f);
+        btDefaultMotionState* sphereMotionState = new btDefaultMotionState(
+            btTransform(btQuaternion(0, 0, 0, 1), btVector3(-2.0f, 12.0f, 2.0f)));
+
+        btScalar sphereMass = 2.0f;
+        btVector3 sphereInertia(0, 0, 0);
+        sphereShape->calculateLocalInertia(sphereMass, sphereInertia);
+
+        btRigidBody::btRigidBodyConstructionInfo sphereCI(sphereMass, sphereMotionState, sphereShape, sphereInertia);
+        btRigidBody* sphereBody = new btRigidBody(sphereCI);
+        sphereBody->setRestitution(0.7f);
+        sphereBody->setFriction(0.3f);
+
+        dynamicsWorld->addRigidBody(sphereBody);
+        rigidBodies.push_back(sphereBody);
+
+        // Create cylinder
+        btCollisionShape* cylinderShape = new btCylinderShape(btVector3(0.5f, 1.0f, 0.5f));
+        btDefaultMotionState* cylinderMotionState = new btDefaultMotionState(
+            btTransform(btQuaternion(0, 0, 0, 1), btVector3(2.0f, 12.0f, -2.0f)));
+
+        btScalar cylinderMass = 3.0f;
+        btVector3 cylinderInertia(0, 0, 0);
+        cylinderShape->calculateLocalInertia(cylinderMass, cylinderInertia);
+
+        btRigidBody::btRigidBodyConstructionInfo cylinderCI(cylinderMass, cylinderMotionState, cylinderShape, cylinderInertia);
+        btRigidBody* cylinderBody = new btRigidBody(cylinderCI);
+        cylinderBody->setRestitution(0.4f);
+        cylinderBody->setFriction(0.6f);
+
+        dynamicsWorld->addRigidBody(cylinderBody);
+        rigidBodies.push_back(cylinderBody);
+    }
+
+    glm::vec3 screenToWorld(const glm::vec2& screenPos, const glm::mat4& view, const glm::mat4& projection) {
+        // Convert screen coordinates to normalized device coordinates
+        float x = (2.0f * screenPos.x) / SCR_WIDTH - 1.0f;
+        float y = 1.0f - (2.0f * screenPos.y) / SCR_HEIGHT;
+
+        // Convert to clip coordinates
+        glm::vec4 rayClip = glm::vec4(x, y, -1.0f, 1.0f);
+
+        // Convert to eye coordinates
+        glm::vec4 rayEye = glm::inverse(projection) * rayClip;
+        rayEye = glm::vec4(rayEye.x, rayEye.y, -1.0f, 0.0f);
+
+        // Convert to world coordinates
+        glm::vec3 rayWorld = glm::vec3(glm::inverse(view) * rayEye);
+        rayWorld = glm::normalize(rayWorld);
+
+        return rayWorld;
+    }
+
+    void pickObject(const glm::vec2& mousePos, const glm::mat4& view, const glm::mat4& projection) {
+        if (pickedBody) {
+            return; // Already picking something
+        }
+
+        // Get ray from camera through mouse position
+        glm::vec3 rayWorld = screenToWorld(mousePos, view, projection);
+        glm::vec3 rayFrom = cameraPos;
+        glm::vec3 rayTo = cameraPos + rayWorld * 100.0f; // 100 units max distance
+
+        btVector3 btRayFrom(rayFrom.x, rayFrom.y, rayFrom.z);
+        btVector3 btRayTo(rayTo.x, rayTo.y, rayTo.z);
+
+        btCollisionWorld::ClosestRayResultCallback rayCallback(btRayFrom, btRayTo);
+
+        if (dynamicsWorld) {
+            dynamicsWorld->rayTest(btRayFrom, btRayTo, rayCallback);
+
+            if (rayCallback.hasHit() && rayCallback.m_collisionObject) {
+                const btCollisionObject* obj = rayCallback.m_collisionObject;
+                btRigidBody* body = const_cast<btRigidBody*>(btRigidBody::upcast(obj));
+
+                if (body && body != groundBody) {
+                    pickedBody = body;
+                    pickedBody->setActivationState(DISABLE_DEACTIVATION);
+
+                    // Calculate pick distance from camera to hit point
+                    pickDistance = (rayCallback.m_hitPointWorld - btRayFrom).length();
+
+                    // Store the hit point in local coordinates
+                    btVector3 localPivot = body->getCenterOfMassTransform().inverse() * rayCallback.m_hitPointWorld;
+
+                    // Create point to point constraint
+                    pickConstraint = new btPoint2PointConstraint(*body, localPivot);
+
+                    // Add constraint to world
+                    dynamicsWorld->addConstraint(pickConstraint, true);
+
+                    std::cout << "Picked object! Distance: " << pickDistance << std::endl;
+                }
+            }
+        }
+    }
+
+    void movePickedObject(const glm::vec2& mousePos, const glm::mat4& view, const glm::mat4& projection) {
+        if (!pickedBody || !pickConstraint) return;
+
+        // Get ray from camera through mouse position
+        glm::vec3 rayWorld = screenToWorld(mousePos, view, projection);
+        glm::vec3 rayFrom = cameraPos;
+        glm::vec3 newPivotWorld = cameraPos + rayWorld * pickDistance;
+
+        btVector3 btNewPivot(newPivotWorld.x, newPivotWorld.y, newPivotWorld.z);
+
+        // Update constraint pivot
+        btPoint2PointConstraint* p2p = static_cast<btPoint2PointConstraint*>(pickConstraint);
+        if (p2p) {
+            p2p->setPivotB(btNewPivot);
+        }
+    }
+
+    void releasePickedObject() {
+        if (pickConstraint && dynamicsWorld) {
+            dynamicsWorld->removeConstraint(pickConstraint);
+            delete pickConstraint;
+            pickConstraint = nullptr;
+        }
+
+        if (pickedBody) {
+            pickedBody->forceActivationState(ACTIVE_TAG);
+            pickedBody->setDeactivationTime(0.0f);
+            pickedBody = nullptr;
+        }
+
+        pickDistance = 0.0f;
+        std::cout << "Released object!" << std::endl;
     }
 
     void stepSimulation(float dt) {
@@ -113,17 +248,17 @@ struct PhysicsWorld {
         }
     }
 
-    glm::mat4 getCubeTransform() {
-        if (!initialized || !cubeBody) {
+    glm::mat4 getTransform(int index) {
+        if (!initialized || index < 0 || index >= rigidBodies.size() || !rigidBodies[index]) {
             return glm::mat4(1.0f);
         }
 
         btTransform transform;
-        if (cubeBody->getMotionState()) {
-            cubeBody->getMotionState()->getWorldTransform(transform);
+        if (rigidBodies[index]->getMotionState()) {
+            rigidBodies[index]->getMotionState()->getWorldTransform(transform);
         }
         else {
-            transform = cubeBody->getWorldTransform();
+            transform = rigidBodies[index]->getWorldTransform();
         }
 
         float matrix[16];
@@ -131,45 +266,31 @@ struct PhysicsWorld {
         return glm::make_mat4(matrix);
     }
 
-    void resetCube() {
-        if (initialized && cubeBody) {
-            btTransform transform;
-            transform.setIdentity();
-            transform.setOrigin(btVector3(0, 5, 0));
-
-            if (cubeBody->getMotionState()) {
-                cubeBody->getMotionState()->setWorldTransform(transform);
-            }
-            cubeBody->setWorldTransform(transform);
-            cubeBody->setLinearVelocity(btVector3(0, 0, 0));
-            cubeBody->setAngularVelocity(btVector3(0, 0, 0));
-        }
+    int getObjectCount() {
+        return rigidBodies.size();
     }
 
     void cleanup() {
         std::cout << "Cleaning up physics..." << std::endl;
 
-        // Remove rigid bodies from world
+        releasePickedObject();
+
         if (dynamicsWorld) {
-            if (cubeBody) {
-                dynamicsWorld->removeRigidBody(cubeBody);
+            for (btRigidBody* body : rigidBodies) {
+                if (body) {
+                    dynamicsWorld->removeRigidBody(body);
+                    delete body;
+                }
             }
+            rigidBodies.clear();
+
             if (groundBody) {
                 dynamicsWorld->removeRigidBody(groundBody);
+                delete groundBody;
+                groundBody = nullptr;
             }
         }
 
-        // Delete rigid bodies (this will also delete their motion states and shapes)
-        if (cubeBody) {
-            delete cubeBody;
-            cubeBody = nullptr;
-        }
-        if (groundBody) {
-            delete groundBody;
-            groundBody = nullptr;
-        }
-
-        // Delete dynamics world and components
         if (dynamicsWorld) {
             delete dynamicsWorld;
             dynamicsWorld = nullptr;
@@ -234,8 +355,7 @@ void main()
 )";
 
 // Cube vertices with colors
-float vertices[] = {
-    // positions         // colors
+float cubeVertices[] = {
     -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
      0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
      0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
@@ -279,27 +399,209 @@ float vertices[] = {
     -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f
 };
 
+// Sphere vertices (simplified)
+float sphereVertices[] = {
+    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+    -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+
+    -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+    -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+    -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+
+    -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+    -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+    -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+    -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+
+     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+
+    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+    -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+
+    -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+    -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+    -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f
+};
+
+// Cylinder vertices (simplified)
+float cylinderVertices[] = {
+    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+
+    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+
+    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+
+     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+
+    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+
+    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f
+};
+
+void updateCameraVectors() {
+    // Calculate the new Front vector
+    glm::vec3 front;
+    front.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
+    front.y = sin(glm::radians(pitch));
+    front.z = sin(glm::radians(yaw)) * cos(glm::radians(pitch));
+    cameraFront = glm::normalize(front);
+
+    // Also re-calculate the Right and Up vector
+    cameraRight = glm::normalize(glm::cross(cameraFront, glm::vec3(0.0f, 1.0f, 0.0f)));
+    cameraUp = glm::normalize(glm::cross(cameraRight, cameraFront));
+}
+
 void framebuffer_size_callback(GLFWwindow* window, int width, int height) {
+    SCR_WIDTH = width;
+    SCR_HEIGHT = height;
     glViewport(0, 0, width, height);
+    std::cout << "Window resized to: " << width << "x" << height << std::endl;
+}
+
+void mouse_callback(GLFWwindow* window, double xpos, double ypos) {
+    if (firstMouse) {
+        lastX = xpos;
+        lastY = ypos;
+        firstMouse = false;
+        return;
+    }
+
+    float xoffset = xpos - lastX;
+    float yoffset = lastY - ypos; // Reversed since y-coordinates go from bottom to top
+    lastX = xpos;
+    lastY = ypos;
+
+    float sensitivity = 0.1f;
+    xoffset *= sensitivity;
+    yoffset *= sensitivity;
+
+    yaw += xoffset;
+    pitch += yoffset;
+
+    // Make sure that when pitch is out of bounds, screen doesn't get flipped
+    if (pitch > 89.0f)
+        pitch = 89.0f;
+    if (pitch < -89.0f)
+        pitch = -89.0f;
+
+    // Update Front, Right and Up Vectors using the updated Euler angles
+    updateCameraVectors();
+}
+
+void scroll_callback(GLFWwindow* window, double xoffset, double yoffset) {
+    fov -= (float)yoffset;
+    if (fov < 1.0f)
+        fov = 1.0f;
+    if (fov > 45.0f)
+        fov = 45.0f;
+}
+
+void mouse_button_callback(GLFWwindow* window, int button, int action, int mods) {
+    if (button == GLFW_MOUSE_BUTTON_LEFT) {
+        if (action == GLFW_PRESS) {
+            mousePressed = true;
+
+            double xpos, ypos;
+            glfwGetCursorPos(window, &xpos, &ypos);
+
+            glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
+            glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 100.0f);
+
+            physicsWorld.pickObject(glm::vec2(xpos, ypos), view, projection);
+        }
+        else if (action == GLFW_RELEASE) {
+            mousePressed = false;
+            physicsWorld.releasePickedObject();
+        }
+    }
+    else if (button == GLFW_MOUSE_BUTTON_RIGHT) {
+        if (action == GLFW_PRESS) {
+            mouseRightPressed = true;
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        }
+        else if (action == GLFW_RELEASE) {
+            mouseRightPressed = false;
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+            firstMouse = true; // Reset mouse position for next time right click is pressed
+        }
+    }
 }
 
 void processInput(GLFWwindow* window) {
     if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
         glfwSetWindowShouldClose(window, true);
 
-    float cameraSpeed = 2.5f * deltaTime;
+    float cameraSpeed = 5.0f * deltaTime;
     if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
         cameraPos += cameraSpeed * cameraFront;
     if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
         cameraPos -= cameraSpeed * cameraFront;
     if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
-        cameraPos -= glm::normalize(glm::cross(cameraFront, cameraUp)) * cameraSpeed;
+        cameraPos -= cameraRight * cameraSpeed;
     if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
-        cameraPos += glm::normalize(glm::cross(cameraFront, cameraUp)) * cameraSpeed;
+        cameraPos += cameraRight * cameraSpeed;
+    if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
+        cameraPos += cameraUp * cameraSpeed;
+    if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
+        cameraPos -= cameraUp * cameraSpeed;
 
-    // Reset cube position
+    // Reset scene
     if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS) {
-        physicsWorld.resetCube();
+        cameraPos = glm::vec3(0.0f, 5.0f, 15.0f);
+        yaw = -90.0f;
+        pitch = 0.0f;
+        updateCameraVectors();
     }
 }
 
@@ -344,8 +646,15 @@ unsigned int createShaderProgram() {
 
 int main() {
     std::cout << "Starting application..." << std::endl;
+    std::cout << "Controls:" << std::endl;
+    std::cout << "  - WASD: Move camera" << std::endl;
+    std::cout << "  - Space/Shift: Move up/down" << std::endl;
+    std::cout << "  - Right Click + Drag: Look around" << std::endl;
+    std::cout << "  - Left Click: Pick up objects" << std::endl;
+    std::cout << "  - Mouse Wheel: Zoom in/out" << std::endl;
+    std::cout << "  - R: Reset camera position" << std::endl;
+    std::cout << "  - ESC: Quit" << std::endl;
 
-    // Initialize GLFW
     if (!glfwInit()) {
         std::cout << "Failed to initialize GLFW" << std::endl;
         return -1;
@@ -359,8 +668,7 @@ int main() {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
 
-    // Create window
-    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Falling Cube with Physics", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Physics Sandbox - FPS Camera", nullptr, nullptr);
     if (!window) {
         std::cout << "Failed to create GLFW window" << std::endl;
         glfwTerminate();
@@ -369,101 +677,133 @@ int main() {
 
     glfwMakeContextCurrent(window);
     glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
+    glfwSetCursorPosCallback(window, mouse_callback);
+    glfwSetMouseButtonCallback(window, mouse_button_callback);
+    glfwSetScrollCallback(window, scroll_callback);
 
-    // Initialize GLAD
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
         std::cout << "Failed to initialize GLAD" << std::endl;
         glfwTerminate();
         return -1;
     }
 
-    // Configure global OpenGL state
     glEnable(GL_DEPTH_TEST);
 
-    // Create shader program
     unsigned int shaderProgram = createShaderProgram();
 
-    // Set up vertex data and buffers
-    unsigned int VBO, VAO;
-    glGenVertexArrays(1, &VAO);
-    glGenBuffers(1, &VBO);
-
-    glBindVertexArray(VAO);
-    glBindBuffer(GL_ARRAY_BUFFER, VBO);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-
-    // Position attribute
+    // Set up vertex data and buffers for different shapes
+    unsigned int cubeVAO, cubeVBO;
+    glGenVertexArrays(1, &cubeVAO);
+    glGenBuffers(1, &cubeVBO);
+    glBindVertexArray(cubeVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, cubeVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(cubeVertices), cubeVertices, GL_STATIC_DRAW);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
 
-    // Color attribute
+    unsigned int sphereVAO, sphereVBO;
+    glGenVertexArrays(1, &sphereVAO);
+    glGenBuffers(1, &sphereVBO);
+    glBindVertexArray(sphereVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, sphereVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(sphereVertices), sphereVertices, GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+
+    unsigned int cylinderVAO, cylinderVBO;
+    glGenVertexArrays(1, &cylinderVAO);
+    glGenBuffers(1, &cylinderVBO);
+    glBindVertexArray(cylinderVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, cylinderVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(cylinderVertices), cylinderVertices, GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(0);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
     glEnableVertexAttribArray(1);
 
     std::cout << "OpenGL setup completed successfully!" << std::endl;
 
-    // Initialize physics
     if (!physicsWorld.init()) {
         std::cout << "Failed to initialize physics. Exiting." << std::endl;
         glfwTerminate();
         return -1;
     }
 
-    // Render loop
     while (!glfwWindowShouldClose(window)) {
-        // Calculate delta time
         float currentFrame = glfwGetTime();
         deltaTime = currentFrame - lastFrame;
         lastFrame = currentFrame;
 
-        // Ensure deltaTime is reasonable
         if (deltaTime <= 0.0f) deltaTime = 0.016f;
         if (deltaTime > 0.1f) deltaTime = 0.1f;
 
-        // Process input
         processInput(window);
 
-        // Step the physics simulation
+        // Update picked object position if mouse is pressed
+        if (mousePressed) {
+            double xpos, ypos;
+            glfwGetCursorPos(window, &xpos, &ypos);
+
+            glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
+            glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 100.0f);
+
+            physicsWorld.movePickedObject(glm::vec2(xpos, ypos), view, projection);
+        }
+
         physicsWorld.stepSimulation(deltaTime);
 
-        // Render
-        glClearColor(0.2f, 0.3f, 0.3f, 1.0f);
+        glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        // Use shader program
         glUseProgram(shaderProgram);
 
-        // Create transformations
         glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
-        glm::mat4 projection = glm::perspective(glm::radians(45.0f), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 100.0f);
+        glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 100.0f);
 
-        // Get cube transform from physics
-        glm::mat4 cubeModel = physicsWorld.getCubeTransform();
-
-        // Pass matrices to shader
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
-        glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(cubeModel));
 
-        // Render cube
-        glBindVertexArray(VAO);
-        glDrawArrays(GL_TRIANGLES, 0, 36);
+        // Render objects
+        for (int i = 0; i < physicsWorld.getObjectCount(); ++i) {
+            glm::mat4 model = physicsWorld.getTransform(i);
 
-        // Render ground (simple plane)
+            // Choose VAO based on object type
+            if (i < 4) { // First 4 objects are cubes
+                glBindVertexArray(cubeVAO);
+            }
+            else if (i == 4) { // 5th object is sphere
+                glBindVertexArray(sphereVAO);
+            }
+            else { // 6th object is cylinder
+                glBindVertexArray(cylinderVAO);
+            }
+
+            glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
+            glDrawArrays(GL_TRIANGLES, 0, 36);
+        }
+
+        // Render ground
         glm::mat4 groundModel = glm::mat4(1.0f);
         groundModel = glm::translate(groundModel, glm::vec3(0.0f, -0.5f, 0.0f));
-        groundModel = glm::scale(groundModel, glm::vec3(10.0f, 0.1f, 10.0f));
+        groundModel = glm::scale(groundModel, glm::vec3(20.0f, 0.1f, 20.0f));
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(groundModel));
+        glBindVertexArray(cubeVAO);
         glDrawArrays(GL_TRIANGLES, 0, 36);
 
-        // Swap buffers and poll events
         glfwSwapBuffers(window);
         glfwPollEvents();
     }
 
-    // Cleanup
-    glDeleteVertexArrays(1, &VAO);
-    glDeleteBuffers(1, &VBO);
+    glDeleteVertexArrays(1, &cubeVAO);
+    glDeleteVertexArrays(1, &sphereVAO);
+    glDeleteVertexArrays(1, &cylinderVAO);
+    glDeleteBuffers(1, &cubeVBO);
+    glDeleteBuffers(1, &sphereVBO);
+    glDeleteBuffers(1, &cylinderVBO);
     glDeleteProgram(shaderProgram);
 
     glfwTerminate();
