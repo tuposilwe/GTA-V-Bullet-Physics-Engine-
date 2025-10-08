@@ -14,6 +14,10 @@
 unsigned int SCR_WIDTH = 800;
 unsigned int SCR_HEIGHT = 600;
 
+// Shadow map dimensions
+const unsigned int SHADOW_WIDTH = 2048;
+const unsigned int SHADOW_HEIGHT = 2048;
+
 // Camera
 glm::vec3 cameraPos = glm::vec3(0.0f, 5.0f, 15.0f);
 glm::vec3 cameraFront = glm::vec3(0.0f, 0.0f, -1.0f);
@@ -35,6 +39,16 @@ bool mouseRightPressed = false;
 // Timing
 float deltaTime = 0.0f;
 float lastFrame = 0.0f;
+
+// Light properties
+glm::vec3 lightPos = glm::vec3(0.0f, 8.0f, 0.0f);
+glm::vec3 lightColor = glm::vec3(1.0f, 1.0f, 0.9f);
+float lightIntensity = 1.0f;
+bool lightMoving = false;
+
+// Shadow properties
+bool shadowsEnabled = true;
+float shadowBias = 0.005f;
 
 // Physics world management
 struct PhysicsWorld {
@@ -312,7 +326,31 @@ struct PhysicsWorld {
 
 PhysicsWorld physicsWorld;
 
-// Vertex shader source with texture coordinates
+// Shadow mapping vertex shader
+const char* shadowVertexShaderSource = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+
+uniform mat4 model;
+uniform mat4 lightSpaceMatrix;
+
+void main()
+{
+    gl_Position = lightSpaceMatrix * model * vec4(aPos, 1.0);
+}
+)";
+
+// Shadow mapping fragment shader
+const char* shadowFragmentShaderSource = R"(
+#version 330 core
+
+void main()
+{
+    // gl_FragDepth = gl_FragCoord.z;
+}
+)";
+
+// Main vertex shader with texture coordinates
 const char* vertexShaderSource = R"(
 #version 330 core
 layout (location = 0) in vec3 aPos;
@@ -322,22 +360,25 @@ layout (location = 2) in vec2 aTexCoord;
 out vec3 FragPos;
 out vec3 Normal;
 out vec2 TexCoord;
+out vec4 FragPosLightSpace;
 
 uniform mat4 model;
 uniform mat4 view;
 uniform mat4 projection;
+uniform mat4 lightSpaceMatrix;
 
 void main()
 {
     FragPos = vec3(model * vec4(aPos, 1.0));
     Normal = mat3(transpose(inverse(model))) * aNormal;
     TexCoord = aTexCoord;
+    FragPosLightSpace = lightSpaceMatrix * vec4(FragPos, 1.0);
     
     gl_Position = projection * view * vec4(FragPos, 1.0);
 }
 )";
 
-// Fragment shader source with texture
+// Main fragment shader with shadow mapping
 const char* fragmentShaderSource = R"(
 #version 330 core
 out vec4 FragColor;
@@ -345,59 +386,154 @@ out vec4 FragColor;
 in vec3 FragPos;
 in vec3 Normal;
 in vec2 TexCoord;
+in vec4 FragPosLightSpace;
 
+// Material properties
 uniform sampler2D texture1;
-uniform vec3 lightPos;
-uniform vec3 viewPos;
-uniform vec3 lightColor;
 uniform bool useTexture;
 uniform bool isGround;
 
+// Shadow properties
+uniform sampler2D shadowMap;
+uniform bool shadowsEnabled;
+uniform float shadowBias;
+
+// Point light properties
+struct PointLight {
+    vec3 position;
+    vec3 color;
+    float intensity;
+    
+    float constant;
+    float linear;
+    float quadratic;
+};
+
+uniform PointLight light;
+uniform vec3 viewPos;
+
+float ShadowCalculation(vec4 fragPosLightSpace, vec3 normal, vec3 lightDir)
+{
+    if (!shadowsEnabled) {
+        return 0.0;
+    }
+    
+    // Perform perspective divide
+    vec3 projCoords = fragPosLightSpace.xyz / fragPosLightSpace.w;
+    
+    // Transform to [0,1] range
+    projCoords = projCoords * 0.5 + 0.5;
+    
+    // Get closest depth value from light's perspective
+    float closestDepth = texture(shadowMap, projCoords.xy).r;
+    
+    // Get depth of current fragment from light's perspective
+    float currentDepth = projCoords.z;
+    
+    // Check if current fragment is in shadow
+    // float shadow = currentDepth - shadowBias > closestDepth ? 1.0 : 0.0;
+    
+    // PCF for softer shadows
+    float shadow = 0.0;
+    vec2 texelSize = 1.0 / textureSize(shadowMap, 0);
+    for(int x = -1; x <= 1; ++x)
+    {
+        for(int y = -1; y <= 1; ++y)
+        {
+            float pcfDepth = texture(shadowMap, projCoords.xy + vec2(x, y) * texelSize).r;
+            shadow += currentDepth - shadowBias > pcfDepth ? 1.0 : 0.0;
+        }
+    }
+    shadow /= 9.0;
+    
+    // Keep shadow at 0.0 when outside the far plane region of the light's frustum
+    if(projCoords.z > 1.0)
+        shadow = 0.0;
+        
+    return shadow;
+}
+
 void main()
 {
+    // Material color
+    vec3 materialColor;
+    if(useTexture) {
+        vec4 texColor = texture(texture1, TexCoord);
+        
+        // For ground, apply tiling and darken a bit
+        if(isGround) {
+            vec2 tiledTexCoord = TexCoord * 10.0;
+            texColor = texture(texture1, tiledTexCoord);
+            texColor.rgb *= 0.8;
+        }
+        
+        materialColor = texColor.rgb;
+    } else {
+        if(isGround) {
+            materialColor = vec3(0.3, 0.3, 0.3);
+        } else {
+            materialColor = vec3(0.8, 0.8, 0.8);
+        }
+    }
+    
     // Ambient
-    float ambientStrength = 0.3;
-    vec3 ambient = ambientStrength * lightColor;
+    float ambientStrength = 0.1;
+    vec3 ambient = ambientStrength * light.color * light.intensity;
     
     // Diffuse 
     vec3 norm = normalize(Normal);
-    vec3 lightDir = normalize(lightPos - FragPos);
+    vec3 lightDir = normalize(light.position - FragPos);
     float diff = max(dot(norm, lightDir), 0.0);
-    vec3 diffuse = diff * lightColor;
+    vec3 diffuse = diff * light.color * light.intensity;
     
     // Specular
     float specularStrength = 0.5;
     vec3 viewDir = normalize(viewPos - FragPos);
     vec3 reflectDir = reflect(-lightDir, norm);
     float spec = pow(max(dot(viewDir, reflectDir), 0.0), 32);
-    vec3 specular = specularStrength * spec * lightColor;
+    vec3 specular = specularStrength * spec * light.color * light.intensity;
     
-    vec3 result;
-    if(useTexture) {
-        vec4 texColor = texture(texture1, TexCoord);
-        
-        // For ground, apply tiling and darken a bit
-        if(isGround) {
-            // Tile the texture more for ground
-            vec2 tiledTexCoord = TexCoord * 10.0; // 10x tiling
-            texColor = texture(texture1, tiledTexCoord);
-            // Darken the ground texture
-            texColor.rgb *= 0.8;
-        }
-        
-        result = (ambient + diffuse + specular) * texColor.rgb;
-    } else {
-        // Default colors for different object types
-        vec3 objectColor;
-        if(isGround) {
-            objectColor = vec3(0.3, 0.3, 0.3); // Ground color
-        } else {
-            objectColor = vec3(0.8, 0.8, 0.8); // Default object color
-        }
-        result = (ambient + diffuse + specular) * objectColor;
-    }
+    // Attenuation
+    float distance = length(light.position - FragPos);
+    float attenuation = 1.0 / (light.constant + light.linear * distance + light.quadratic * (distance * distance));
     
-    FragColor = vec4(result, 1.0);
+    ambient *= attenuation;
+    diffuse *= attenuation;
+    specular *= attenuation;
+    
+    // Calculate shadow
+    float shadow = ShadowCalculation(FragPosLightSpace, norm, lightDir);
+    
+    vec3 lighting = (ambient + (1.0 - shadow) * (diffuse + specular)) * materialColor;
+    FragColor = vec4(lighting, 1.0);
+}
+)";
+
+// Light bulb vertex shader (simple)
+const char* lightBulbVertexShaderSource = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+
+uniform mat4 model;
+uniform mat4 view;
+uniform mat4 projection;
+
+void main()
+{
+    gl_Position = projection * view * model * vec4(aPos, 1.0);
+}
+)";
+
+// Light bulb fragment shader
+const char* lightBulbFragmentShaderSource = R"(
+#version 330 core
+out vec4 FragColor;
+
+uniform vec3 lightColor;
+
+void main()
+{
+    FragColor = vec4(lightColor, 1.0);
 }
 )";
 
@@ -670,42 +806,6 @@ unsigned int createCheckerboardTexture(int checkSize = 8) {
     return textureID;
 }
 
-// Function to create a stone/ground-like texture
-unsigned int createGroundTexture() {
-    const int width = 64;
-    const int height = 64;
-    std::vector<unsigned char> data(width * height * 3);
-
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            // Create a stone-like pattern with noise
-            float noise1 = (sin(x * 0.3f) * cos(y * 0.3f) + 1.0f) * 0.5f;
-            float noise2 = (sin(x * 0.1f) * cos(y * 0.1f) + 1.0f) * 0.5f;
-
-            int baseColor = 120 + int(noise1 * 35);
-            int variation = int(noise2 * 20);
-
-            int index = (y * width + x) * 3;
-            data[index] = baseColor - variation;        // R
-            data[index + 1] = baseColor - variation;    // G
-            data[index + 2] = baseColor;                // B (slightly bluer for stone)
-        }
-    }
-
-    unsigned int textureID;
-    glGenTextures(1, &textureID);
-    glBindTexture(GL_TEXTURE_2D, textureID);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, data.data());
-    glGenerateMipmap(GL_TEXTURE_2D);
-
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-    return textureID;
-}
-
 // Function to create a grid texture for the ground
 unsigned int createGridTexture() {
     const int width = 64;
@@ -849,11 +949,68 @@ void processInput(GLFWwindow* window) {
     if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
         cameraPos -= cameraUp * cameraSpeed;
 
+    // Light controls
+    float lightSpeed = 3.0f * deltaTime;
+    if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)
+        lightPos.y += lightSpeed;
+    if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS)
+        lightPos.y -= lightSpeed;
+    if (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS)
+        lightPos.x -= lightSpeed;
+    if (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS)
+        lightPos.x += lightSpeed;
+    if (glfwGetKey(window, GLFW_KEY_PAGE_UP) == GLFW_PRESS)
+        lightPos.z -= lightSpeed;
+    if (glfwGetKey(window, GLFW_KEY_PAGE_DOWN) == GLFW_PRESS)
+        lightPos.z += lightSpeed;
+
+    // Light intensity controls
+    if (glfwGetKey(window, GLFW_KEY_KP_ADD) == GLFW_PRESS) {
+        lightIntensity += deltaTime;
+        if (lightIntensity > 3.0f) lightIntensity = 3.0f;
+    }
+    if (glfwGetKey(window, GLFW_KEY_KP_SUBTRACT) == GLFW_PRESS) {
+        lightIntensity -= deltaTime;
+        if (lightIntensity < 0.1f) lightIntensity = 0.1f;
+    }
+
+    // Toggle light movement
+    if (glfwGetKey(window, GLFW_KEY_L) == GLFW_PRESS) {
+        static bool keyPressed = false;
+        if (!keyPressed) {
+            lightMoving = !lightMoving;
+            keyPressed = true;
+            std::cout << "Light movement: " << (lightMoving ? "ON" : "OFF") << std::endl;
+        }
+    }
+    if (glfwGetKey(window, GLFW_KEY_L) == GLFW_RELEASE) {
+        static bool keyPressed = false;
+        keyPressed = false;
+    }
+
+    // Toggle shadows
+    if (glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS) {
+        static bool keyPressed = false;
+        if (!keyPressed) {
+            shadowsEnabled = !shadowsEnabled;
+            keyPressed = true;
+            std::cout << "Shadows: " << (shadowsEnabled ? "ON" : "OFF") << std::endl;
+        }
+    }
+    if (glfwGetKey(window, GLFW_KEY_T) == GLFW_RELEASE) {
+        static bool keyPressed = false;
+        keyPressed = false;
+    }
+
     if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS) {
         cameraPos = glm::vec3(0.0f, 5.0f, 15.0f);
         yaw = -90.0f;
         pitch = 0.0f;
         updateCameraVectors();
+
+        // Reset light position
+        lightPos = glm::vec3(0.0f, 8.0f, 0.0f);
+        lightIntensity = 1.0f;
     }
 }
 
@@ -873,9 +1030,9 @@ unsigned int compileShader(unsigned int type, const char* source) {
     return shader;
 }
 
-unsigned int createShaderProgram() {
-    unsigned int vertexShader = compileShader(GL_VERTEX_SHADER, vertexShaderSource);
-    unsigned int fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragmentShaderSource);
+unsigned int createShaderProgram(const char* vertexSource, const char* fragmentSource) {
+    unsigned int vertexShader = compileShader(GL_VERTEX_SHADER, vertexSource);
+    unsigned int fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
 
     unsigned int shaderProgram = glCreateProgram();
     glAttachShader(shaderProgram, vertexShader);
@@ -896,6 +1053,71 @@ unsigned int createShaderProgram() {
     return shaderProgram;
 }
 
+// Function to configure depth map FBO
+void configureDepthMapFBO(unsigned int& depthMapFBO, unsigned int& depthMap) {
+    glGenFramebuffers(1, &depthMapFBO);
+
+    // Create depth texture
+    glGenTextures(1, &depthMap);
+    glBindTexture(GL_TEXTURE_2D, depthMap);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, SHADOW_WIDTH, SHADOW_HEIGHT, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    float borderColor[] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
+
+    // Attach depth texture as FBO's depth buffer
+    glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthMap, 0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+// Function to render scene to depth map
+void renderSceneToDepthMap(unsigned int shadowShader, unsigned int depthMapFBO,
+    const glm::mat4& lightSpaceMatrix,
+    unsigned int cubeVAO, unsigned int sphereVAO, unsigned int cylinderVAO,
+    const std::vector<unsigned int>& sphereIndices) {
+    glViewport(0, 0, SHADOW_WIDTH, SHADOW_HEIGHT);
+    glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+    glClear(GL_DEPTH_BUFFER_BIT);
+
+    glUseProgram(shadowShader);
+    glUniformMatrix4fv(glGetUniformLocation(shadowShader, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpaceMatrix));
+
+    // Render all objects
+    for (int i = 0; i < physicsWorld.getObjectCount(); ++i) {
+        glm::mat4 model = physicsWorld.getTransform(i);
+        glUniformMatrix4fv(glGetUniformLocation(shadowShader, "model"), 1, GL_FALSE, glm::value_ptr(model));
+
+        if (i < 4) { // Cubes
+            glBindVertexArray(cubeVAO);
+            glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
+        }
+        else if (i == 4) { // Sphere
+            glBindVertexArray(sphereVAO);
+            glDrawElements(GL_TRIANGLES, sphereIndices.size(), GL_UNSIGNED_INT, 0);
+        }
+        else { // Cylinder
+            glBindVertexArray(cylinderVAO);
+            glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
+        }
+    }
+
+    // Render ground
+    glm::mat4 groundModel = glm::mat4(1.0f);
+    groundModel = glm::translate(groundModel, glm::vec3(0.0f, -0.5f, 0.0f));
+    groundModel = glm::scale(groundModel, glm::vec3(20.0f, 0.1f, 20.0f));
+    glUniformMatrix4fv(glGetUniformLocation(shadowShader, "model"), 1, GL_FALSE, glm::value_ptr(groundModel));
+    glBindVertexArray(cubeVAO);
+    glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
 int main() {
     std::cout << "Starting application..." << std::endl;
     std::cout << "Controls:" << std::endl;
@@ -904,7 +1126,12 @@ int main() {
     std::cout << "  - Right Click + Drag: Look around" << std::endl;
     std::cout << "  - Left Click: Pick up objects" << std::endl;
     std::cout << "  - Mouse Wheel: Zoom in/out" << std::endl;
-    std::cout << "  - R: Reset camera position" << std::endl;
+    std::cout << "  - R: Reset camera and light position" << std::endl;
+    std::cout << "  - Arrow Keys: Move light (X/Y)" << std::endl;
+    std::cout << "  - Page Up/Down: Move light (Z)" << std::endl;
+    std::cout << "  - +/-: Increase/decrease light intensity" << std::endl;
+    std::cout << "  - L: Toggle automatic light movement" << std::endl;
+    std::cout << "  - T: Toggle shadows on/off" << std::endl;
     std::cout << "  - ESC: Quit" << std::endl;
 
     if (!glfwInit()) {
@@ -920,7 +1147,7 @@ int main() {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
 
-    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Physics Sandbox - Textured Objects & Ground", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Physics Sandbox - Shadows & Single Point Light", nullptr, nullptr);
     if (!window) {
         std::cout << "Failed to create GLFW window" << std::endl;
         glfwTerminate();
@@ -941,7 +1168,10 @@ int main() {
 
     glEnable(GL_DEPTH_TEST);
 
-    unsigned int shaderProgram = createShaderProgram();
+    // Create shader programs
+    unsigned int mainShaderProgram = createShaderProgram(vertexShaderSource, fragmentShaderSource);
+    unsigned int shadowShaderProgram = createShaderProgram(shadowVertexShaderSource, shadowFragmentShaderSource);
+    unsigned int lightBulbShaderProgram = createShaderProgram(lightBulbVertexShaderSource, lightBulbFragmentShaderSource);
 
     // Generate real sphere geometry with texture coordinates
     std::cout << "Generating sphere geometry..." << std::endl;
@@ -954,7 +1184,7 @@ int main() {
     unsigned int cubeTexture = createCheckerboardTexture(4);
     unsigned int sphereTexture = createCheckerboardTexture(8);
     unsigned int cylinderTexture = createCheckerboardTexture(6);
-    unsigned int groundTexture = createGridTexture(); // You can also use createGroundTexture() for a stone look
+    unsigned int groundTexture = createGridTexture();
 
     // Set up vertex data and buffers for different shapes using EBOs
     unsigned int cubeVAO, cubeVBO, cubeEBO;
@@ -1008,6 +1238,24 @@ int main() {
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(6 * sizeof(float)));
     glEnableVertexAttribArray(2);
 
+    // Light bulb VAO (simple cube)
+    unsigned int lightVAO, lightVBO, lightEBO;
+    glGenVertexArrays(1, &lightVAO);
+    glGenBuffers(1, &lightVBO);
+    glGenBuffers(1, &lightEBO);
+
+    glBindVertexArray(lightVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, lightVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(cubeVertices), cubeVertices, GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, lightEBO);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(cubeIndices), cubeIndices, GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(0);
+
+    // Configure shadow mapping
+    unsigned int depthMapFBO, depthMap;
+    configureDepthMapFBO(depthMapFBO, depthMap);
+
     std::cout << "OpenGL setup completed successfully!" << std::endl;
     std::cout << "Using real sphere geometry with " << sphereIndices.size() << " triangles" << std::endl;
 
@@ -1017,9 +1265,8 @@ int main() {
         return -1;
     }
 
-    // Light setup
-    glm::vec3 lightPos(5.0f, 10.0f, 5.0f);
-    glm::vec3 lightColor(1.0f, 1.0f, 1.0f);
+    // Light animation
+    float lightTime = 0.0f;
 
     while (!glfwWindowShouldClose(window)) {
         float currentFrame = glfwGetTime();
@@ -1030,6 +1277,14 @@ int main() {
         if (deltaTime > 0.1f) deltaTime = 0.1f;
 
         processInput(window);
+
+        // Animate light if enabled
+        if (lightMoving) {
+            lightTime += deltaTime;
+            lightPos.x = sin(lightTime) * 3.0f;
+            lightPos.z = cos(lightTime) * 3.0f;
+            lightPos.y = 7.0f + sin(lightTime * 2.0f) * 1.0f;
+        }
 
         if (mousePressed) {
             double xpos, ypos;
@@ -1043,48 +1298,73 @@ int main() {
 
         physicsWorld.stepSimulation(deltaTime);
 
-        glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
+        // 1. First render to depth map
+        glm::mat4 lightProjection = glm::ortho(-10.0f, 10.0f, -10.0f, 10.0f, 1.0f, 20.0f);
+        glm::mat4 lightView = glm::lookAt(lightPos, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        glm::mat4 lightSpaceMatrix = lightProjection * lightView;
+
+        renderSceneToDepthMap(shadowShaderProgram, depthMapFBO, lightSpaceMatrix,
+            cubeVAO, sphereVAO, cylinderVAO, sphereIndices);
+
+        // 2. Then render scene as normal with shadow mapping
+        glViewport(0, 0, SCR_WIDTH, SCR_HEIGHT);
+        glClearColor(0.05f, 0.05f, 0.05f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        glUseProgram(shaderProgram);
+        // Render main objects
+        glUseProgram(mainShaderProgram);
 
         glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
         glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 100.0f);
 
-        // Set shader uniforms
-        glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
-        glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
-        glUniform3fv(glGetUniformLocation(shaderProgram, "lightPos"), 1, glm::value_ptr(lightPos));
-        glUniform3fv(glGetUniformLocation(shaderProgram, "viewPos"), 1, glm::value_ptr(cameraPos));
-        glUniform3fv(glGetUniformLocation(shaderProgram, "lightColor"), 1, glm::value_ptr(lightColor));
+        // Set shader uniforms for main objects
+        glUniformMatrix4fv(glGetUniformLocation(mainShaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
+        glUniformMatrix4fv(glGetUniformLocation(mainShaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
+        glUniformMatrix4fv(glGetUniformLocation(mainShaderProgram, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpaceMatrix));
+        glUniform3fv(glGetUniformLocation(mainShaderProgram, "viewPos"), 1, glm::value_ptr(cameraPos));
+
+        // Set shadow properties
+        glUniform1i(glGetUniformLocation(mainShaderProgram, "shadowsEnabled"), shadowsEnabled);
+        glUniform1f(glGetUniformLocation(mainShaderProgram, "shadowBias"), shadowBias);
+        glUniform1i(glGetUniformLocation(mainShaderProgram, "shadowMap"), 0);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, depthMap);
+
+        // Set point light properties
+        glUniform3fv(glGetUniformLocation(mainShaderProgram, "light.position"), 1, glm::value_ptr(lightPos));
+        glUniform3fv(glGetUniformLocation(mainShaderProgram, "light.color"), 1, glm::value_ptr(lightColor));
+        glUniform1f(glGetUniformLocation(mainShaderProgram, "light.intensity"), lightIntensity);
+        glUniform1f(glGetUniformLocation(mainShaderProgram, "light.constant"), 1.0f);
+        glUniform1f(glGetUniformLocation(mainShaderProgram, "light.linear"), 0.09f);
+        glUniform1f(glGetUniformLocation(mainShaderProgram, "light.quadratic"), 0.032f);
 
         // Render objects with textures
         for (int i = 0; i < physicsWorld.getObjectCount(); ++i) {
             glm::mat4 model = physicsWorld.getTransform(i);
-            glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
-            glUniform1i(glGetUniformLocation(shaderProgram, "isGround"), 0); // Not ground
+            glUniformMatrix4fv(glGetUniformLocation(mainShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
+            glUniform1i(glGetUniformLocation(mainShaderProgram, "isGround"), 0);
 
             if (i < 4) { // First 4 objects are cubes
-                glUniform1i(glGetUniformLocation(shaderProgram, "useTexture"), 1);
-                glActiveTexture(GL_TEXTURE0);
+                glUniform1i(glGetUniformLocation(mainShaderProgram, "useTexture"), 1);
+                glActiveTexture(GL_TEXTURE1);
                 glBindTexture(GL_TEXTURE_2D, cubeTexture);
-                glUniform1i(glGetUniformLocation(shaderProgram, "texture1"), 0);
+                glUniform1i(glGetUniformLocation(mainShaderProgram, "texture1"), 1);
                 glBindVertexArray(cubeVAO);
                 glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
             }
             else if (i == 4) { // 5th object is sphere
-                glUniform1i(glGetUniformLocation(shaderProgram, "useTexture"), 1);
-                glActiveTexture(GL_TEXTURE0);
+                glUniform1i(glGetUniformLocation(mainShaderProgram, "useTexture"), 1);
+                glActiveTexture(GL_TEXTURE1);
                 glBindTexture(GL_TEXTURE_2D, sphereTexture);
-                glUniform1i(glGetUniformLocation(shaderProgram, "texture1"), 0);
+                glUniform1i(glGetUniformLocation(mainShaderProgram, "texture1"), 1);
                 glBindVertexArray(sphereVAO);
                 glDrawElements(GL_TRIANGLES, sphereIndices.size(), GL_UNSIGNED_INT, 0);
             }
             else { // 6th object is cylinder
-                glUniform1i(glGetUniformLocation(shaderProgram, "useTexture"), 1);
-                glActiveTexture(GL_TEXTURE0);
+                glUniform1i(glGetUniformLocation(mainShaderProgram, "useTexture"), 1);
+                glActiveTexture(GL_TEXTURE1);
                 glBindTexture(GL_TEXTURE_2D, cylinderTexture);
-                glUniform1i(glGetUniformLocation(shaderProgram, "texture1"), 0);
+                glUniform1i(glGetUniformLocation(mainShaderProgram, "texture1"), 1);
                 glBindVertexArray(cylinderVAO);
                 glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
             }
@@ -1094,15 +1374,29 @@ int main() {
         glm::mat4 groundModel = glm::mat4(1.0f);
         groundModel = glm::translate(groundModel, glm::vec3(0.0f, -0.5f, 0.0f));
         groundModel = glm::scale(groundModel, glm::vec3(20.0f, 0.1f, 20.0f));
-        glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(groundModel));
-        glUniform1i(glGetUniformLocation(shaderProgram, "useTexture"), 1);
-        glUniform1i(glGetUniformLocation(shaderProgram, "isGround"), 1); // This is ground
+        glUniformMatrix4fv(glGetUniformLocation(mainShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(groundModel));
+        glUniform1i(glGetUniformLocation(mainShaderProgram, "useTexture"), 1);
+        glUniform1i(glGetUniformLocation(mainShaderProgram, "isGround"), 1);
 
-        glActiveTexture(GL_TEXTURE0);
+        glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, groundTexture);
-        glUniform1i(glGetUniformLocation(shaderProgram, "texture1"), 0);
+        glUniform1i(glGetUniformLocation(mainShaderProgram, "texture1"), 1);
 
         glBindVertexArray(cubeVAO);
+        glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
+
+        // Render light bulb
+        glUseProgram(lightBulbShaderProgram);
+        glUniformMatrix4fv(glGetUniformLocation(lightBulbShaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
+        glUniformMatrix4fv(glGetUniformLocation(lightBulbShaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
+
+        glm::mat4 lightModel = glm::mat4(1.0f);
+        lightModel = glm::translate(lightModel, lightPos);
+        lightModel = glm::scale(lightModel, glm::vec3(0.2f)); // Small bulb
+        glUniformMatrix4fv(glGetUniformLocation(lightBulbShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(lightModel));
+        glUniform3fv(glGetUniformLocation(lightBulbShaderProgram, "lightColor"), 1, glm::value_ptr(lightColor * lightIntensity));
+
+        glBindVertexArray(lightVAO);
         glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
 
         glfwSwapBuffers(window);
@@ -1113,17 +1407,24 @@ int main() {
     glDeleteVertexArrays(1, &cubeVAO);
     glDeleteVertexArrays(1, &sphereVAO);
     glDeleteVertexArrays(1, &cylinderVAO);
+    glDeleteVertexArrays(1, &lightVAO);
     glDeleteBuffers(1, &cubeVBO);
     glDeleteBuffers(1, &sphereVBO);
     glDeleteBuffers(1, &cylinderVBO);
+    glDeleteBuffers(1, &lightVBO);
     glDeleteBuffers(1, &cubeEBO);
     glDeleteBuffers(1, &sphereEBO);
     glDeleteBuffers(1, &cylinderEBO);
+    glDeleteBuffers(1, &lightEBO);
     glDeleteTextures(1, &cubeTexture);
     glDeleteTextures(1, &sphereTexture);
     glDeleteTextures(1, &cylinderTexture);
     glDeleteTextures(1, &groundTexture);
-    glDeleteProgram(shaderProgram);
+    glDeleteTextures(1, &depthMap);
+    glDeleteFramebuffers(1, &depthMapFBO);
+    glDeleteProgram(mainShaderProgram);
+    glDeleteProgram(shadowShaderProgram);
+    glDeleteProgram(lightBulbShaderProgram);
 
     glfwTerminate();
 
