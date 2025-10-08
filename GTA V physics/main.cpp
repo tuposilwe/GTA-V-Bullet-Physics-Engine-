@@ -354,139 +354,190 @@ void main()
 }
 )";
 
-// Cube vertices with colors
+// Cube vertices with colors (24 vertices - 4 per face)
 float cubeVertices[] = {
-    -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-     0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-     0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-     0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-    -0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-    -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
+    // positions          // colors           // Face
+    // Back face (red)
+    -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,  // 0
+     0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,  // 1
+     0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,  // 2
+    -0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,  // 3
 
-    -0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
-     0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
-     0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
-     0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
-    -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
-    -0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
+    // Front face (green)
+    -0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,  // 4
+     0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,  // 5
+     0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,  // 6
+    -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,  // 7
 
-    -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
-    -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, 1.0f,
-    -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, 1.0f,
-    -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, 1.0f,
-    -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
-    -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
+    // Left face (blue)
+    -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, 1.0f,  // 8
+    -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,  // 9
+    -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,  // 10
+    -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, 1.0f,  // 11
 
-     0.5f,  0.5f,  0.5f,  1.0f, 1.0f, 0.0f,
-     0.5f,  0.5f, -0.5f,  1.0f, 1.0f, 0.0f,
-     0.5f, -0.5f, -0.5f,  1.0f, 1.0f, 0.0f,
-     0.5f, -0.5f, -0.5f,  1.0f, 1.0f, 0.0f,
-     0.5f, -0.5f,  0.5f,  1.0f, 1.0f, 0.0f,
-     0.5f,  0.5f,  0.5f,  1.0f, 1.0f, 0.0f,
+    // Right face (yellow)
+     0.5f, -0.5f, -0.5f,  1.0f, 1.0f, 0.0f,  // 12
+     0.5f, -0.5f,  0.5f,  1.0f, 1.0f, 0.0f,  // 13
+     0.5f,  0.5f,  0.5f,  1.0f, 1.0f, 0.0f,  // 14
+     0.5f,  0.5f, -0.5f,  1.0f, 1.0f, 0.0f,  // 15
 
-    -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,
-     0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,
-     0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 1.0f,
-     0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 1.0f,
-    -0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 1.0f,
-    -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,
+     // Bottom face (magenta)
+     -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,  // 16
+      0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,  // 17
+      0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 1.0f,  // 18
+     -0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 1.0f,  // 19
 
-    -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,
-     0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,
-     0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f,
-     0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f,
-    -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f,
-    -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f
+     // Top face (cyan)
+     -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,  // 20
+      0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,  // 21
+      0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f,  // 22
+     -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f   // 23
 };
 
-// Sphere vertices (simplified)
+// Cube indices (2 triangles per face)
+unsigned int cubeIndices[] = {
+    // Back face
+    0, 1, 2,
+    2, 3, 0,
+    // Front face
+    4, 5, 6,
+    6, 7, 4,
+    // Left face
+    8, 9, 10,
+    10, 11, 8,
+    // Right face
+    12, 13, 14,
+    14, 15, 12,
+    // Bottom face
+    16, 17, 18,
+    18, 19, 16,
+    // Top face
+    20, 21, 22,
+    22, 23, 20
+};
+
+// Sphere vertices (orange)
 float sphereVertices[] = {
-    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-    -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+    // positions          // colors
+    // Back face
+    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 0
+     1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 1
+     1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 2
+    -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 3
 
-    -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-    -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-    -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+    // Front face
+    -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 4
+     1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 5
+     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 6
+    -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 7
 
-    -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-    -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-    -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-    -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+    // Left face
+    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 8
+    -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 9
+    -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 10
+    -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 11
 
-     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
+    // Right face
+     1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 12
+     1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 13
+     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 14
+     1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 15
 
-    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-    -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
+     // Bottom face
+     -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 16
+      1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 17
+      1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 18
+     -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 19
 
-    -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-    -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,
-    -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f
+     // Top face
+     -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 20
+      1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 21
+      1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 22
+     -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f   // 23
 };
 
-// Cylinder vertices (simplified)
+// Sphere indices (same as cube)
+unsigned int sphereIndices[] = {
+    // Back face
+    0, 1, 2,
+    2, 3, 0,
+    // Front face
+    4, 5, 6,
+    6, 7, 4,
+    // Left face
+    8, 9, 10,
+    10, 11, 8,
+    // Right face
+    12, 13, 14,
+    14, 15, 12,
+    // Bottom face
+    16, 17, 18,
+    18, 19, 16,
+    // Top face
+    20, 21, 22,
+    22, 23, 20
+};
+
+// Cylinder vertices (purple)
 float cylinderVertices[] = {
-    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+    // positions          // colors
+    // Back face
+    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 0
+     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 1
+     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 2
+    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 3
 
-    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    // Front face
+    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 4
+     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 5
+     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 6
+    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 7
 
-    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    // Left face
+    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 8
+    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 9
+    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 10
+    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 11
 
-     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    // Right face
+     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 12
+     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 13
+     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 14
+     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 15
 
-    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     // Bottom face
+     -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 16
+      0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 17
+      0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 18
+     -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 19
 
-    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f
+     // Top face
+     -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 20
+      0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 21
+      0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 22
+     -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f   // 23
+};
+
+// Cylinder indices (same as cube)
+unsigned int cylinderIndices[] = {
+    // Back face
+    0, 1, 2,
+    2, 3, 0,
+    // Front face
+    4, 5, 6,
+    6, 7, 4,
+    // Left face
+    8, 9, 10,
+    10, 11, 8,
+    // Right face
+    12, 13, 14,
+    14, 15, 12,
+    // Bottom face
+    16, 17, 18,
+    18, 19, 16,
+    // Top face
+    20, 21, 22,
+    22, 23, 20
 };
 
 void updateCameraVectors() {
@@ -668,7 +719,7 @@ int main() {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
 
-    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Physics Sandbox - FPS Camera", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Physics Sandbox - FPS Camera with EBO", nullptr, nullptr);
     if (!window) {
         std::cout << "Failed to create GLFW window" << std::endl;
         glfwTerminate();
@@ -691,41 +742,63 @@ int main() {
 
     unsigned int shaderProgram = createShaderProgram();
 
-    // Set up vertex data and buffers for different shapes
-    unsigned int cubeVAO, cubeVBO;
+    // Set up vertex data and buffers for different shapes using EBOs
+    unsigned int cubeVAO, cubeVBO, cubeEBO;
     glGenVertexArrays(1, &cubeVAO);
     glGenBuffers(1, &cubeVBO);
+    glGenBuffers(1, &cubeEBO);
+
     glBindVertexArray(cubeVAO);
+
     glBindBuffer(GL_ARRAY_BUFFER, cubeVBO);
     glBufferData(GL_ARRAY_BUFFER, sizeof(cubeVertices), cubeVertices, GL_STATIC_DRAW);
+
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, cubeEBO);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(cubeIndices), cubeIndices, GL_STATIC_DRAW);
+
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
     glEnableVertexAttribArray(1);
 
-    unsigned int sphereVAO, sphereVBO;
+    unsigned int sphereVAO, sphereVBO, sphereEBO;
     glGenVertexArrays(1, &sphereVAO);
     glGenBuffers(1, &sphereVBO);
+    glGenBuffers(1, &sphereEBO);
+
     glBindVertexArray(sphereVAO);
+
     glBindBuffer(GL_ARRAY_BUFFER, sphereVBO);
     glBufferData(GL_ARRAY_BUFFER, sizeof(sphereVertices), sphereVertices, GL_STATIC_DRAW);
+
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sphereEBO);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(sphereIndices), sphereIndices, GL_STATIC_DRAW);
+
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
     glEnableVertexAttribArray(1);
 
-    unsigned int cylinderVAO, cylinderVBO;
+    unsigned int cylinderVAO, cylinderVBO, cylinderEBO;
     glGenVertexArrays(1, &cylinderVAO);
     glGenBuffers(1, &cylinderVBO);
+    glGenBuffers(1, &cylinderEBO);
+
     glBindVertexArray(cylinderVAO);
+
     glBindBuffer(GL_ARRAY_BUFFER, cylinderVBO);
     glBufferData(GL_ARRAY_BUFFER, sizeof(cylinderVertices), cylinderVertices, GL_STATIC_DRAW);
+
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, cylinderEBO);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(cylinderIndices), cylinderIndices, GL_STATIC_DRAW);
+
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
     glEnableVertexAttribArray(1);
 
     std::cout << "OpenGL setup completed successfully!" << std::endl;
+    std::cout << "Using EBOs for efficient rendering" << std::endl;
 
     if (!physicsWorld.init()) {
         std::cout << "Failed to initialize physics. Exiting." << std::endl;
@@ -770,40 +843,45 @@ int main() {
         // Render objects
         for (int i = 0; i < physicsWorld.getObjectCount(); ++i) {
             glm::mat4 model = physicsWorld.getTransform(i);
+            glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
 
             // Choose VAO based on object type
             if (i < 4) { // First 4 objects are cubes
                 glBindVertexArray(cubeVAO);
+                glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
             }
             else if (i == 4) { // 5th object is sphere
                 glBindVertexArray(sphereVAO);
+                glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
             }
             else { // 6th object is cylinder
                 glBindVertexArray(cylinderVAO);
+                glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
             }
-
-            glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
-            glDrawArrays(GL_TRIANGLES, 0, 36);
         }
 
-        // Render ground
+        // Render ground (using cube VAO but with different color - will be red like original)
         glm::mat4 groundModel = glm::mat4(1.0f);
         groundModel = glm::translate(groundModel, glm::vec3(0.0f, -0.5f, 0.0f));
         groundModel = glm::scale(groundModel, glm::vec3(20.0f, 0.1f, 20.0f));
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(groundModel));
         glBindVertexArray(cubeVAO);
-        glDrawArrays(GL_TRIANGLES, 0, 36);
+        glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
 
         glfwSwapBuffers(window);
         glfwPollEvents();
     }
 
+    // Cleanup
     glDeleteVertexArrays(1, &cubeVAO);
     glDeleteVertexArrays(1, &sphereVAO);
     glDeleteVertexArrays(1, &cylinderVAO);
     glDeleteBuffers(1, &cubeVBO);
     glDeleteBuffers(1, &sphereVBO);
     glDeleteBuffers(1, &cylinderVBO);
+    glDeleteBuffers(1, &cubeEBO);
+    glDeleteBuffers(1, &sphereEBO);
+    glDeleteBuffers(1, &cylinderEBO);
     glDeleteProgram(shaderProgram);
 
     glfwTerminate();
