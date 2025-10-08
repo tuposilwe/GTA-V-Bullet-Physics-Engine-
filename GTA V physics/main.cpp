@@ -931,6 +931,11 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
     }
 }
 
+// Add these global variables to track key states
+bool lKeyPressed = false;
+bool tKeyPressed = false;
+
+// Modify the processInput function
 void processInput(GLFWwindow* window) {
     if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
         glfwSetWindowShouldClose(window, true);
@@ -974,32 +979,24 @@ void processInput(GLFWwindow* window) {
         if (lightIntensity < 0.1f) lightIntensity = 0.1f;
     }
 
-    // Toggle light movement
-    if (glfwGetKey(window, GLFW_KEY_L) == GLFW_PRESS) {
-        static bool keyPressed = false;
-        if (!keyPressed) {
-            lightMoving = !lightMoving;
-            keyPressed = true;
-            std::cout << "Light movement: " << (lightMoving ? "ON" : "OFF") << std::endl;
-        }
+    // Toggle light movement - FIXED
+    if (glfwGetKey(window, GLFW_KEY_L) == GLFW_PRESS && !lKeyPressed) {
+        lightMoving = !lightMoving;
+        lKeyPressed = true;
+        std::cout << "Light movement: " << (lightMoving ? "ON" : "OFF") << std::endl;
     }
     if (glfwGetKey(window, GLFW_KEY_L) == GLFW_RELEASE) {
-        static bool keyPressed = false;
-        keyPressed = false;
+        lKeyPressed = false;
     }
 
-    // Toggle shadows
-    if (glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS) {
-        static bool keyPressed = false;
-        if (!keyPressed) {
-            shadowsEnabled = !shadowsEnabled;
-            keyPressed = true;
-            std::cout << "Shadows: " << (shadowsEnabled ? "ON" : "OFF") << std::endl;
-        }
+    // Toggle shadows - FIXED
+    if (glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS && !tKeyPressed) {
+        shadowsEnabled = !shadowsEnabled;
+        tKeyPressed = true;
+        std::cout << "Shadows: " << (shadowsEnabled ? "ON" : "OFF") << std::endl;
     }
     if (glfwGetKey(window, GLFW_KEY_T) == GLFW_RELEASE) {
-        static bool keyPressed = false;
-        keyPressed = false;
+        tKeyPressed = false;
     }
 
     if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS) {
