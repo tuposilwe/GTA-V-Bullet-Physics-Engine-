@@ -1,5 +1,6 @@
 #include <iostream>
 #include <vector>
+#include <cmath>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
@@ -19,7 +20,7 @@ glm::vec3 cameraRight = glm::vec3(1.0f, 0.0f, 0.0f);
 
 // Mouse look
 bool firstMouse = true;
-float yaw = -90.0f;   // Yaw is initialized to -90.0 degrees since a yaw of 0.0 results in a direction vector pointing to the right
+float yaw = -90.0f;
 float pitch = 0.0f;
 float lastX = SCR_WIDTH / 2.0f;
 float lastY = SCR_HEIGHT / 2.0f;
@@ -146,18 +147,13 @@ struct PhysicsWorld {
     }
 
     glm::vec3 screenToWorld(const glm::vec2& screenPos, const glm::mat4& view, const glm::mat4& projection) {
-        // Convert screen coordinates to normalized device coordinates
         float x = (2.0f * screenPos.x) / SCR_WIDTH - 1.0f;
         float y = 1.0f - (2.0f * screenPos.y) / SCR_HEIGHT;
 
-        // Convert to clip coordinates
         glm::vec4 rayClip = glm::vec4(x, y, -1.0f, 1.0f);
-
-        // Convert to eye coordinates
         glm::vec4 rayEye = glm::inverse(projection) * rayClip;
         rayEye = glm::vec4(rayEye.x, rayEye.y, -1.0f, 0.0f);
 
-        // Convert to world coordinates
         glm::vec3 rayWorld = glm::vec3(glm::inverse(view) * rayEye);
         rayWorld = glm::normalize(rayWorld);
 
@@ -166,13 +162,12 @@ struct PhysicsWorld {
 
     void pickObject(const glm::vec2& mousePos, const glm::mat4& view, const glm::mat4& projection) {
         if (pickedBody) {
-            return; // Already picking something
+            return;
         }
 
-        // Get ray from camera through mouse position
         glm::vec3 rayWorld = screenToWorld(mousePos, view, projection);
         glm::vec3 rayFrom = cameraPos;
-        glm::vec3 rayTo = cameraPos + rayWorld * 100.0f; // 100 units max distance
+        glm::vec3 rayTo = cameraPos + rayWorld * 100.0f;
 
         btVector3 btRayFrom(rayFrom.x, rayFrom.y, rayFrom.z);
         btVector3 btRayTo(rayTo.x, rayTo.y, rayTo.z);
@@ -190,16 +185,10 @@ struct PhysicsWorld {
                     pickedBody = body;
                     pickedBody->setActivationState(DISABLE_DEACTIVATION);
 
-                    // Calculate pick distance from camera to hit point
                     pickDistance = (rayCallback.m_hitPointWorld - btRayFrom).length();
-
-                    // Store the hit point in local coordinates
                     btVector3 localPivot = body->getCenterOfMassTransform().inverse() * rayCallback.m_hitPointWorld;
 
-                    // Create point to point constraint
                     pickConstraint = new btPoint2PointConstraint(*body, localPivot);
-
-                    // Add constraint to world
                     dynamicsWorld->addConstraint(pickConstraint, true);
 
                     std::cout << "Picked object! Distance: " << pickDistance << std::endl;
@@ -211,14 +200,12 @@ struct PhysicsWorld {
     void movePickedObject(const glm::vec2& mousePos, const glm::mat4& view, const glm::mat4& projection) {
         if (!pickedBody || !pickConstraint) return;
 
-        // Get ray from camera through mouse position
         glm::vec3 rayWorld = screenToWorld(mousePos, view, projection);
         glm::vec3 rayFrom = cameraPos;
         glm::vec3 newPivotWorld = cameraPos + rayWorld * pickDistance;
 
         btVector3 btNewPivot(newPivotWorld.x, newPivotWorld.y, newPivotWorld.z);
 
-        // Update constraint pivot
         btPoint2PointConstraint* p2p = static_cast<btPoint2PointConstraint*>(pickConstraint);
         if (p2p) {
             p2p->setPivotB(btNewPivot);
@@ -354,44 +341,102 @@ void main()
 }
 )";
 
+// Function to generate sphere vertices and indices
+void generateSphere(float radius, int sectors, int stacks, std::vector<float>& vertices, std::vector<unsigned int>& indices) {
+    const float PI = 3.14159265359f;
+
+    float x, y, z, xy;
+    float nx, ny, nz, lengthInv = 1.0f / radius;
+    float s, t;
+
+    float sectorStep = 2 * PI / sectors;
+    float stackStep = PI / stacks;
+    float sectorAngle, stackAngle;
+
+    // Generate vertices
+    for (int i = 0; i <= stacks; ++i) {
+        stackAngle = PI / 2 - i * stackStep;
+        xy = radius * cosf(stackAngle);
+        z = radius * sinf(stackAngle);
+
+        for (int j = 0; j <= sectors; ++j) {
+            sectorAngle = j * sectorStep;
+
+            x = xy * cosf(sectorAngle);
+            y = xy * sinf(sectorAngle);
+
+            // Position
+            vertices.push_back(x);
+            vertices.push_back(y);
+            vertices.push_back(z);
+
+            // Color (orange for sphere)
+            vertices.push_back(1.0f);
+            vertices.push_back(0.5f);
+            vertices.push_back(0.0f);
+        }
+    }
+
+    // Generate indices
+    unsigned int k1, k2;
+    for (int i = 0; i < stacks; ++i) {
+        k1 = i * (sectors + 1);
+        k2 = k1 + sectors + 1;
+
+        for (int j = 0; j < sectors; ++j, ++k1, ++k2) {
+            if (i != 0) {
+                indices.push_back(k1);
+                indices.push_back(k2);
+                indices.push_back(k1 + 1);
+            }
+
+            if (i != (stacks - 1)) {
+                indices.push_back(k1 + 1);
+                indices.push_back(k2);
+                indices.push_back(k2 + 1);
+            }
+        }
+    }
+}
+
 // Cube vertices with colors (24 vertices - 4 per face)
 float cubeVertices[] = {
-    // positions          // colors           // Face
+    // positions          // colors
     // Back face (red)
-    -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,  // 0
-     0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,  // 1
-     0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,  // 2
-    -0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,  // 3
+    -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
+     0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
+     0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
+    -0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
 
     // Front face (green)
-    -0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,  // 4
-     0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,  // 5
-     0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,  // 6
-    -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,  // 7
+    -0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
+     0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
+     0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
+    -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
 
     // Left face (blue)
-    -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, 1.0f,  // 8
-    -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,  // 9
-    -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,  // 10
-    -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, 1.0f,  // 11
+    -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, 1.0f,
+    -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
+    -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
+    -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, 1.0f,
 
     // Right face (yellow)
-     0.5f, -0.5f, -0.5f,  1.0f, 1.0f, 0.0f,  // 12
-     0.5f, -0.5f,  0.5f,  1.0f, 1.0f, 0.0f,  // 13
-     0.5f,  0.5f,  0.5f,  1.0f, 1.0f, 0.0f,  // 14
-     0.5f,  0.5f, -0.5f,  1.0f, 1.0f, 0.0f,  // 15
+     0.5f, -0.5f, -0.5f,  1.0f, 1.0f, 0.0f,
+     0.5f, -0.5f,  0.5f,  1.0f, 1.0f, 0.0f,
+     0.5f,  0.5f,  0.5f,  1.0f, 1.0f, 0.0f,
+     0.5f,  0.5f, -0.5f,  1.0f, 1.0f, 0.0f,
 
      // Bottom face (magenta)
-     -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,  // 16
-      0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,  // 17
-      0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 1.0f,  // 18
-     -0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 1.0f,  // 19
+     -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,
+      0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,
+      0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 1.0f,
+     -0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 1.0f,
 
      // Top face (cyan)
-     -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,  // 20
-      0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,  // 21
-      0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f,  // 22
-     -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f   // 23
+     -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,
+      0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,
+      0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f,
+     -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f
 };
 
 // Cube indices (2 triangles per face)
@@ -416,106 +461,44 @@ unsigned int cubeIndices[] = {
     22, 23, 20
 };
 
-// Sphere vertices (orange)
-float sphereVertices[] = {
-    // positions          // colors
-    // Back face
-    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 0
-     1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 1
-     1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 2
-    -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 3
-
-    // Front face
-    -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 4
-     1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 5
-     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 6
-    -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 7
-
-    // Left face
-    -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 8
-    -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 9
-    -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 10
-    -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 11
-
-    // Right face
-     1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 12
-     1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 13
-     1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 14
-     1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 15
-
-     // Bottom face
-     -1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 16
-      1.0f, -1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 17
-      1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 18
-     -1.0f, -1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 19
-
-     // Top face
-     -1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 20
-      1.0f,  1.0f, -1.0f,  1.0f, 0.5f, 0.0f,  // 21
-      1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f,  // 22
-     -1.0f,  1.0f,  1.0f,  1.0f, 0.5f, 0.0f   // 23
-};
-
-// Sphere indices (same as cube)
-unsigned int sphereIndices[] = {
-    // Back face
-    0, 1, 2,
-    2, 3, 0,
-    // Front face
-    4, 5, 6,
-    6, 7, 4,
-    // Left face
-    8, 9, 10,
-    10, 11, 8,
-    // Right face
-    12, 13, 14,
-    14, 15, 12,
-    // Bottom face
-    16, 17, 18,
-    18, 19, 16,
-    // Top face
-    20, 21, 22,
-    22, 23, 20
-};
-
 // Cylinder vertices (purple)
 float cylinderVertices[] = {
     // positions          // colors
     // Back face
-    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 0
-     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 1
-     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 2
-    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 3
+    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
 
     // Front face
-    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 4
-     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 5
-     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 6
-    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 7
+    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
 
     // Left face
-    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 8
-    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 9
-    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 10
-    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 11
+    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
 
     // Right face
-     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 12
-     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 13
-     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 14
-     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 15
+     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
 
      // Bottom face
-     -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 16
-      0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 17
-      0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 18
-     -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 19
+     -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+      0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+      0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
 
      // Top face
-     -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 20
-      0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,  // 21
-      0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,  // 22
-     -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f   // 23
+     -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+      0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+      0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f
 };
 
 // Cylinder indices (same as cube)
@@ -540,15 +523,17 @@ unsigned int cylinderIndices[] = {
     22, 23, 20
 };
 
+// Sphere data
+std::vector<float> sphereVertices;
+std::vector<unsigned int> sphereIndices;
+
 void updateCameraVectors() {
-    // Calculate the new Front vector
     glm::vec3 front;
     front.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
     front.y = sin(glm::radians(pitch));
     front.z = sin(glm::radians(yaw)) * cos(glm::radians(pitch));
     cameraFront = glm::normalize(front);
 
-    // Also re-calculate the Right and Up vector
     cameraRight = glm::normalize(glm::cross(cameraFront, glm::vec3(0.0f, 1.0f, 0.0f)));
     cameraUp = glm::normalize(glm::cross(cameraRight, cameraFront));
 }
@@ -569,7 +554,7 @@ void mouse_callback(GLFWwindow* window, double xpos, double ypos) {
     }
 
     float xoffset = xpos - lastX;
-    float yoffset = lastY - ypos; // Reversed since y-coordinates go from bottom to top
+    float yoffset = lastY - ypos;
     lastX = xpos;
     lastY = ypos;
 
@@ -580,13 +565,11 @@ void mouse_callback(GLFWwindow* window, double xpos, double ypos) {
     yaw += xoffset;
     pitch += yoffset;
 
-    // Make sure that when pitch is out of bounds, screen doesn't get flipped
     if (pitch > 89.0f)
         pitch = 89.0f;
     if (pitch < -89.0f)
         pitch = -89.0f;
 
-    // Update Front, Right and Up Vectors using the updated Euler angles
     updateCameraVectors();
 }
 
@@ -624,7 +607,7 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
         else if (action == GLFW_RELEASE) {
             mouseRightPressed = false;
             glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-            firstMouse = true; // Reset mouse position for next time right click is pressed
+            firstMouse = true;
         }
     }
 }
@@ -647,7 +630,6 @@ void processInput(GLFWwindow* window) {
     if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
         cameraPos -= cameraUp * cameraSpeed;
 
-    // Reset scene
     if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS) {
         cameraPos = glm::vec3(0.0f, 5.0f, 15.0f);
         yaw = -90.0f;
@@ -719,7 +701,7 @@ int main() {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
 
-    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Physics Sandbox - FPS Camera with EBO", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Physics Sandbox - Real Sphere", nullptr, nullptr);
     if (!window) {
         std::cout << "Failed to create GLFW window" << std::endl;
         glfwTerminate();
@@ -742,6 +724,12 @@ int main() {
 
     unsigned int shaderProgram = createShaderProgram();
 
+    // Generate real sphere geometry
+    std::cout << "Generating sphere geometry..." << std::endl;
+    generateSphere(1.0f, 36, 18, sphereVertices, sphereIndices);
+    std::cout << "Sphere vertices: " << sphereVertices.size() / 6 << std::endl;
+    std::cout << "Sphere indices: " << sphereIndices.size() << std::endl;
+
     // Set up vertex data and buffers for different shapes using EBOs
     unsigned int cubeVAO, cubeVBO, cubeEBO;
     glGenVertexArrays(1, &cubeVAO);
@@ -749,13 +737,10 @@ int main() {
     glGenBuffers(1, &cubeEBO);
 
     glBindVertexArray(cubeVAO);
-
     glBindBuffer(GL_ARRAY_BUFFER, cubeVBO);
     glBufferData(GL_ARRAY_BUFFER, sizeof(cubeVertices), cubeVertices, GL_STATIC_DRAW);
-
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, cubeEBO);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(cubeIndices), cubeIndices, GL_STATIC_DRAW);
-
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
@@ -767,13 +752,10 @@ int main() {
     glGenBuffers(1, &sphereEBO);
 
     glBindVertexArray(sphereVAO);
-
     glBindBuffer(GL_ARRAY_BUFFER, sphereVBO);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(sphereVertices), sphereVertices, GL_STATIC_DRAW);
-
+    glBufferData(GL_ARRAY_BUFFER, sphereVertices.size() * sizeof(float), sphereVertices.data(), GL_STATIC_DRAW);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sphereEBO);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(sphereIndices), sphereIndices, GL_STATIC_DRAW);
-
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sphereIndices.size() * sizeof(unsigned int), sphereIndices.data(), GL_STATIC_DRAW);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
@@ -785,20 +767,17 @@ int main() {
     glGenBuffers(1, &cylinderEBO);
 
     glBindVertexArray(cylinderVAO);
-
     glBindBuffer(GL_ARRAY_BUFFER, cylinderVBO);
     glBufferData(GL_ARRAY_BUFFER, sizeof(cylinderVertices), cylinderVertices, GL_STATIC_DRAW);
-
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, cylinderEBO);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(cylinderIndices), cylinderIndices, GL_STATIC_DRAW);
-
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
     glEnableVertexAttribArray(1);
 
     std::cout << "OpenGL setup completed successfully!" << std::endl;
-    std::cout << "Using EBOs for efficient rendering" << std::endl;
+    std::cout << "Using real sphere geometry with " << sphereIndices.size() << " triangles" << std::endl;
 
     if (!physicsWorld.init()) {
         std::cout << "Failed to initialize physics. Exiting." << std::endl;
@@ -816,7 +795,6 @@ int main() {
 
         processInput(window);
 
-        // Update picked object position if mouse is pressed
         if (mousePressed) {
             double xpos, ypos;
             glfwGetCursorPos(window, &xpos, &ypos);
@@ -845,14 +823,13 @@ int main() {
             glm::mat4 model = physicsWorld.getTransform(i);
             glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
 
-            // Choose VAO based on object type
             if (i < 4) { // First 4 objects are cubes
                 glBindVertexArray(cubeVAO);
                 glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
             }
-            else if (i == 4) { // 5th object is sphere
+            else if (i == 4) { // 5th object is sphere - use real sphere geometry
                 glBindVertexArray(sphereVAO);
-                glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
+                glDrawElements(GL_TRIANGLES, sphereIndices.size(), GL_UNSIGNED_INT, 0);
             }
             else { // 6th object is cylinder
                 glBindVertexArray(cylinderVAO);
@@ -860,7 +837,7 @@ int main() {
             }
         }
 
-        // Render ground (using cube VAO but with different color - will be red like original)
+        // Render ground
         glm::mat4 groundModel = glm::mat4(1.0f);
         groundModel = glm::translate(groundModel, glm::vec3(0.0f, -0.5f, 0.0f));
         groundModel = glm::scale(groundModel, glm::vec3(20.0f, 0.1f, 20.0f));
