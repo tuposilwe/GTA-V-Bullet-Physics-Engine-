@@ -7,6 +7,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <btBulletDynamicsCommon.h>
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb/stb_image.h"
 
 // Window dimensions
 unsigned int SCR_WIDTH = 800;
@@ -310,13 +312,16 @@ struct PhysicsWorld {
 
 PhysicsWorld physicsWorld;
 
-// Vertex shader source
+// Vertex shader source with texture coordinates
 const char* vertexShaderSource = R"(
 #version 330 core
 layout (location = 0) in vec3 aPos;
-layout (location = 1) in vec3 aColor;
+layout (location = 1) in vec3 aNormal;
+layout (location = 2) in vec2 aTexCoord;
 
-out vec3 ourColor;
+out vec3 FragPos;
+out vec3 Normal;
+out vec2 TexCoord;
 
 uniform mat4 model;
 uniform mat4 view;
@@ -324,25 +329,81 @@ uniform mat4 projection;
 
 void main()
 {
-    gl_Position = projection * view * model * vec4(aPos, 1.0);
-    ourColor = aColor;
+    FragPos = vec3(model * vec4(aPos, 1.0));
+    Normal = mat3(transpose(inverse(model))) * aNormal;
+    TexCoord = aTexCoord;
+    
+    gl_Position = projection * view * vec4(FragPos, 1.0);
 }
 )";
 
-// Fragment shader source
+// Fragment shader source with texture
 const char* fragmentShaderSource = R"(
 #version 330 core
 out vec4 FragColor;
-in vec3 ourColor;
+
+in vec3 FragPos;
+in vec3 Normal;
+in vec2 TexCoord;
+
+uniform sampler2D texture1;
+uniform vec3 lightPos;
+uniform vec3 viewPos;
+uniform vec3 lightColor;
+uniform bool useTexture;
+uniform bool isGround;
 
 void main()
 {
-    FragColor = vec4(ourColor, 1.0);
+    // Ambient
+    float ambientStrength = 0.3;
+    vec3 ambient = ambientStrength * lightColor;
+    
+    // Diffuse 
+    vec3 norm = normalize(Normal);
+    vec3 lightDir = normalize(lightPos - FragPos);
+    float diff = max(dot(norm, lightDir), 0.0);
+    vec3 diffuse = diff * lightColor;
+    
+    // Specular
+    float specularStrength = 0.5;
+    vec3 viewDir = normalize(viewPos - FragPos);
+    vec3 reflectDir = reflect(-lightDir, norm);
+    float spec = pow(max(dot(viewDir, reflectDir), 0.0), 32);
+    vec3 specular = specularStrength * spec * lightColor;
+    
+    vec3 result;
+    if(useTexture) {
+        vec4 texColor = texture(texture1, TexCoord);
+        
+        // For ground, apply tiling and darken a bit
+        if(isGround) {
+            // Tile the texture more for ground
+            vec2 tiledTexCoord = TexCoord * 10.0; // 10x tiling
+            texColor = texture(texture1, tiledTexCoord);
+            // Darken the ground texture
+            texColor.rgb *= 0.8;
+        }
+        
+        result = (ambient + diffuse + specular) * texColor.rgb;
+    } else {
+        // Default colors for different object types
+        vec3 objectColor;
+        if(isGround) {
+            objectColor = vec3(0.3, 0.3, 0.3); // Ground color
+        } else {
+            objectColor = vec3(0.8, 0.8, 0.8); // Default object color
+        }
+        result = (ambient + diffuse + specular) * objectColor;
+    }
+    
+    FragColor = vec4(result, 1.0);
 }
 )";
 
-// Function to generate sphere vertices and indices
-void generateSphere(float radius, int sectors, int stacks, std::vector<float>& vertices, std::vector<unsigned int>& indices) {
+// Function to generate sphere vertices with normals and texture coordinates
+void generateSphere(float radius, int sectors, int stacks,
+    std::vector<float>& vertices, std::vector<unsigned int>& indices) {
     const float PI = 3.14159265359f;
 
     float x, y, z, xy;
@@ -370,10 +431,19 @@ void generateSphere(float radius, int sectors, int stacks, std::vector<float>& v
             vertices.push_back(y);
             vertices.push_back(z);
 
-            // Color (orange for sphere)
-            vertices.push_back(1.0f);
-            vertices.push_back(0.5f);
-            vertices.push_back(0.0f);
+            // Normal
+            nx = x * lengthInv;
+            ny = y * lengthInv;
+            nz = z * lengthInv;
+            vertices.push_back(nx);
+            vertices.push_back(ny);
+            vertices.push_back(nz);
+
+            // Texture coordinates
+            s = (float)j / sectors;
+            t = (float)i / stacks;
+            vertices.push_back(s);
+            vertices.push_back(t);
         }
     }
 
@@ -399,44 +469,44 @@ void generateSphere(float radius, int sectors, int stacks, std::vector<float>& v
     }
 }
 
-// Cube vertices with colors (24 vertices - 4 per face)
+// Cube vertices with normals and texture coordinates (24 vertices - 4 per face)
 float cubeVertices[] = {
-    // positions          // colors
-    // Back face (red)
-    -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-     0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-     0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-    -0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
+    // positions          // normals           // texture coords
+    // Back face
+    -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  0.0f, 0.0f,
+     0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  1.0f, 0.0f,
+     0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  1.0f, 1.0f,
+    -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  0.0f, 1.0f,
 
-    // Front face (green)
-    -0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
-     0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
-     0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
-    -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
+    // Front face
+    -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,   0.0f, 0.0f,
+     0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,   1.0f, 0.0f,
+     0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,   1.0f, 1.0f,
+    -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,   0.0f, 1.0f,
 
-    // Left face (blue)
-    -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, 1.0f,
-    -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
-    -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
-    -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, 1.0f,
+    // Left face
+    -0.5f, -0.5f, -0.5f,  -1.0f, 0.0f, 0.0f,  1.0f, 0.0f,
+    -0.5f, -0.5f,  0.5f,  -1.0f, 0.0f, 0.0f,  0.0f, 0.0f,
+    -0.5f,  0.5f,  0.5f,  -1.0f, 0.0f, 0.0f,  0.0f, 1.0f,
+    -0.5f,  0.5f, -0.5f,  -1.0f, 0.0f, 0.0f,  1.0f, 1.0f,
 
-    // Right face (yellow)
-     0.5f, -0.5f, -0.5f,  1.0f, 1.0f, 0.0f,
-     0.5f, -0.5f,  0.5f,  1.0f, 1.0f, 0.0f,
-     0.5f,  0.5f,  0.5f,  1.0f, 1.0f, 0.0f,
-     0.5f,  0.5f, -0.5f,  1.0f, 1.0f, 0.0f,
+    // Right face
+     0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,   0.0f, 0.0f,
+     0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 0.0f,   1.0f, 0.0f,
+     0.5f,  0.5f,  0.5f,  1.0f, 0.0f, 0.0f,   1.0f, 1.0f,
+     0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,   0.0f, 1.0f,
 
-     // Bottom face (magenta)
-     -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,
-      0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,
-      0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 1.0f,
-     -0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 1.0f,
+     // Bottom face
+     -0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,  0.0f, 1.0f,
+      0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,  1.0f, 1.0f,
+      0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,  1.0f, 0.0f,
+     -0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,  0.0f, 0.0f,
 
-     // Top face (cyan)
-     -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,
-      0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,
-      0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f,
-     -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f
+     // Top face
+     -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,   0.0f, 1.0f,
+      0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,   1.0f, 1.0f,
+      0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,   1.0f, 0.0f,
+     -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,   0.0f, 0.0f
 };
 
 // Cube indices (2 triangles per face)
@@ -461,44 +531,44 @@ unsigned int cubeIndices[] = {
     22, 23, 20
 };
 
-// Cylinder vertices (purple)
+// Cylinder vertices with normals and texture coordinates
 float cylinderVertices[] = {
-    // positions          // colors
+    // positions          // normals           // texture coords
     // Back face
-    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f, -1.0f, -0.5f,  0.0f, 0.0f, -1.0f,  0.0f, 0.0f,
+     0.5f, -1.0f, -0.5f,  0.0f, 0.0f, -1.0f,  1.0f, 0.0f,
+     0.5f,  1.0f, -0.5f,  0.0f, 0.0f, -1.0f,  1.0f, 1.0f,
+    -0.5f,  1.0f, -0.5f,  0.0f, 0.0f, -1.0f,  0.0f, 1.0f,
 
     // Front face
-    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f, -1.0f,  0.5f,  0.0f, 0.0f, 1.0f,   0.0f, 0.0f,
+     0.5f, -1.0f,  0.5f,  0.0f, 0.0f, 1.0f,   1.0f, 0.0f,
+     0.5f,  1.0f,  0.5f,  0.0f, 0.0f, 1.0f,   1.0f, 1.0f,
+    -0.5f,  1.0f,  0.5f,  0.0f, 0.0f, 1.0f,   0.0f, 1.0f,
 
     // Left face
-    -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-    -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+    -0.5f, -1.0f, -0.5f,  -1.0f, 0.0f, 0.0f,  1.0f, 0.0f,
+    -0.5f, -1.0f,  0.5f,  -1.0f, 0.0f, 0.0f,  0.0f, 0.0f,
+    -0.5f,  1.0f,  0.5f,  -1.0f, 0.0f, 0.0f,  0.0f, 1.0f,
+    -0.5f,  1.0f, -0.5f,  -1.0f, 0.0f, 0.0f,  1.0f, 1.0f,
 
     // Right face
-     0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-     0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
+     0.5f, -1.0f, -0.5f,  1.0f, 0.0f, 0.0f,   0.0f, 0.0f,
+     0.5f, -1.0f,  0.5f,  1.0f, 0.0f, 0.0f,   1.0f, 0.0f,
+     0.5f,  1.0f,  0.5f,  1.0f, 0.0f, 0.0f,   1.0f, 1.0f,
+     0.5f,  1.0f, -0.5f,  1.0f, 0.0f, 0.0f,   0.0f, 1.0f,
 
      // Bottom face
-     -0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-      0.5f, -1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-      0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-     -0.5f, -1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
+     -0.5f, -1.0f, -0.5f,  0.0f, -1.0f, 0.0f,  0.0f, 1.0f,
+      0.5f, -1.0f, -0.5f,  0.0f, -1.0f, 0.0f,  1.0f, 1.0f,
+      0.5f, -1.0f,  0.5f,  0.0f, -1.0f, 0.0f,  1.0f, 0.0f,
+     -0.5f, -1.0f,  0.5f,  0.0f, -1.0f, 0.0f,  0.0f, 0.0f,
 
      // Top face
-     -0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-      0.5f,  1.0f, -0.5f,  0.5f, 0.0f, 1.0f,
-      0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f,
-     -0.5f,  1.0f,  0.5f,  0.5f, 0.0f, 1.0f
+     -0.5f,  1.0f, -0.5f,  0.0f, 1.0f, 0.0f,   0.0f, 1.0f,
+      0.5f,  1.0f, -0.5f,  0.0f, 1.0f, 0.0f,   1.0f, 1.0f,
+      0.5f,  1.0f,  0.5f,  0.0f, 1.0f, 0.0f,   1.0f, 0.0f,
+     -0.5f,  1.0f,  0.5f,  0.0f, 1.0f, 0.0f,   0.0f, 0.0f
 };
 
 // Cylinder indices (same as cube)
@@ -526,6 +596,155 @@ unsigned int cylinderIndices[] = {
 // Sphere data
 std::vector<float> sphereVertices;
 std::vector<unsigned int> sphereIndices;
+
+// Texture loading function
+unsigned int loadTexture(const char* path) {
+    unsigned int textureID;
+    glGenTextures(1, &textureID);
+
+    int width, height, nrComponents;
+    unsigned char* data = stbi_load(path, &width, &height, &nrComponents, 0);
+    if (data) {
+        GLenum format;
+        if (nrComponents == 1)
+            format = GL_RED;
+        else if (nrComponents == 3)
+            format = GL_RGB;
+        else if (nrComponents == 4)
+            format = GL_RGBA;
+
+        glBindTexture(GL_TEXTURE_2D, textureID);
+        glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
+        glGenerateMipmap(GL_TEXTURE_2D);
+
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+        stbi_image_free(data);
+        std::cout << "Texture loaded successfully: " << path << std::endl;
+    }
+    else {
+        std::cout << "Texture failed to load at path: " << path << std::endl;
+        stbi_image_free(data);
+    }
+
+    return textureID;
+}
+
+// Function to create a checkerboard texture programmatically
+unsigned int createCheckerboardTexture(int checkSize = 8) {
+    const int width = 64;
+    const int height = 64;
+    std::vector<unsigned char> data(width * height * 3);
+
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            bool isWhite = ((x / checkSize) + (y / checkSize)) % 2 == 0;
+            int index = (y * width + x) * 3;
+            if (isWhite) {
+                data[index] = 255;     // R
+                data[index + 1] = 255; // G
+                data[index + 2] = 255; // B
+            }
+            else {
+                data[index] = 100;     // R
+                data[index + 1] = 100; // G
+                data[index + 2] = 100; // B
+            }
+        }
+    }
+
+    unsigned int textureID;
+    glGenTextures(1, &textureID);
+    glBindTexture(GL_TEXTURE_2D, textureID);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, data.data());
+    glGenerateMipmap(GL_TEXTURE_2D);
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    return textureID;
+}
+
+// Function to create a stone/ground-like texture
+unsigned int createGroundTexture() {
+    const int width = 64;
+    const int height = 64;
+    std::vector<unsigned char> data(width * height * 3);
+
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            // Create a stone-like pattern with noise
+            float noise1 = (sin(x * 0.3f) * cos(y * 0.3f) + 1.0f) * 0.5f;
+            float noise2 = (sin(x * 0.1f) * cos(y * 0.1f) + 1.0f) * 0.5f;
+
+            int baseColor = 120 + int(noise1 * 35);
+            int variation = int(noise2 * 20);
+
+            int index = (y * width + x) * 3;
+            data[index] = baseColor - variation;        // R
+            data[index + 1] = baseColor - variation;    // G
+            data[index + 2] = baseColor;                // B (slightly bluer for stone)
+        }
+    }
+
+    unsigned int textureID;
+    glGenTextures(1, &textureID);
+    glBindTexture(GL_TEXTURE_2D, textureID);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, data.data());
+    glGenerateMipmap(GL_TEXTURE_2D);
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    return textureID;
+}
+
+// Function to create a grid texture for the ground
+unsigned int createGridTexture() {
+    const int width = 64;
+    const int height = 64;
+    std::vector<unsigned char> data(width * height * 3);
+
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            bool isGridLine = (x % 8 == 0) || (y % 8 == 0);
+            int index = (y * width + x) * 3;
+
+            if (isGridLine) {
+                // Grid lines - dark gray
+                data[index] = 80;
+                data[index + 1] = 80;
+                data[index + 2] = 80;
+            }
+            else {
+                // Base color - light gray
+                data[index] = 200;
+                data[index + 1] = 200;
+                data[index + 2] = 200;
+            }
+        }
+    }
+
+    unsigned int textureID;
+    glGenTextures(1, &textureID);
+    glBindTexture(GL_TEXTURE_2D, textureID);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, data.data());
+    glGenerateMipmap(GL_TEXTURE_2D);
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    return textureID;
+}
 
 void updateCameraVectors() {
     glm::vec3 front;
@@ -701,7 +920,7 @@ int main() {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
 
-    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Physics Sandbox - Real Sphere", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Physics Sandbox - Textured Objects & Ground", nullptr, nullptr);
     if (!window) {
         std::cout << "Failed to create GLFW window" << std::endl;
         glfwTerminate();
@@ -724,11 +943,18 @@ int main() {
 
     unsigned int shaderProgram = createShaderProgram();
 
-    // Generate real sphere geometry
+    // Generate real sphere geometry with texture coordinates
     std::cout << "Generating sphere geometry..." << std::endl;
     generateSphere(1.0f, 36, 18, sphereVertices, sphereIndices);
-    std::cout << "Sphere vertices: " << sphereVertices.size() / 6 << std::endl;
+    std::cout << "Sphere vertices: " << sphereVertices.size() / 8 << std::endl;
     std::cout << "Sphere indices: " << sphereIndices.size() << std::endl;
+
+    // Create textures
+    std::cout << "Creating textures..." << std::endl;
+    unsigned int cubeTexture = createCheckerboardTexture(4);
+    unsigned int sphereTexture = createCheckerboardTexture(8);
+    unsigned int cylinderTexture = createCheckerboardTexture(6);
+    unsigned int groundTexture = createGridTexture(); // You can also use createGroundTexture() for a stone look
 
     // Set up vertex data and buffers for different shapes using EBOs
     unsigned int cubeVAO, cubeVBO, cubeEBO;
@@ -741,10 +967,12 @@ int main() {
     glBufferData(GL_ARRAY_BUFFER, sizeof(cubeVertices), cubeVertices, GL_STATIC_DRAW);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, cubeEBO);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(cubeIndices), cubeIndices, GL_STATIC_DRAW);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(3 * sizeof(float)));
     glEnableVertexAttribArray(1);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(6 * sizeof(float)));
+    glEnableVertexAttribArray(2);
 
     unsigned int sphereVAO, sphereVBO, sphereEBO;
     glGenVertexArrays(1, &sphereVAO);
@@ -756,10 +984,12 @@ int main() {
     glBufferData(GL_ARRAY_BUFFER, sphereVertices.size() * sizeof(float), sphereVertices.data(), GL_STATIC_DRAW);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sphereEBO);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sphereIndices.size() * sizeof(unsigned int), sphereIndices.data(), GL_STATIC_DRAW);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(3 * sizeof(float)));
     glEnableVertexAttribArray(1);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(6 * sizeof(float)));
+    glEnableVertexAttribArray(2);
 
     unsigned int cylinderVAO, cylinderVBO, cylinderEBO;
     glGenVertexArrays(1, &cylinderVAO);
@@ -771,10 +1001,12 @@ int main() {
     glBufferData(GL_ARRAY_BUFFER, sizeof(cylinderVertices), cylinderVertices, GL_STATIC_DRAW);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, cylinderEBO);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(cylinderIndices), cylinderIndices, GL_STATIC_DRAW);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(3 * sizeof(float)));
     glEnableVertexAttribArray(1);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(6 * sizeof(float)));
+    glEnableVertexAttribArray(2);
 
     std::cout << "OpenGL setup completed successfully!" << std::endl;
     std::cout << "Using real sphere geometry with " << sphereIndices.size() << " triangles" << std::endl;
@@ -784,6 +1016,10 @@ int main() {
         glfwTerminate();
         return -1;
     }
+
+    // Light setup
+    glm::vec3 lightPos(5.0f, 10.0f, 5.0f);
+    glm::vec3 lightColor(1.0f, 1.0f, 1.0f);
 
     while (!glfwWindowShouldClose(window)) {
         float currentFrame = glfwGetTime();
@@ -815,33 +1051,57 @@ int main() {
         glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
         glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 100.0f);
 
+        // Set shader uniforms
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
+        glUniform3fv(glGetUniformLocation(shaderProgram, "lightPos"), 1, glm::value_ptr(lightPos));
+        glUniform3fv(glGetUniformLocation(shaderProgram, "viewPos"), 1, glm::value_ptr(cameraPos));
+        glUniform3fv(glGetUniformLocation(shaderProgram, "lightColor"), 1, glm::value_ptr(lightColor));
 
-        // Render objects
+        // Render objects with textures
         for (int i = 0; i < physicsWorld.getObjectCount(); ++i) {
             glm::mat4 model = physicsWorld.getTransform(i);
             glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
+            glUniform1i(glGetUniformLocation(shaderProgram, "isGround"), 0); // Not ground
 
             if (i < 4) { // First 4 objects are cubes
+                glUniform1i(glGetUniformLocation(shaderProgram, "useTexture"), 1);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, cubeTexture);
+                glUniform1i(glGetUniformLocation(shaderProgram, "texture1"), 0);
                 glBindVertexArray(cubeVAO);
                 glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
             }
-            else if (i == 4) { // 5th object is sphere - use real sphere geometry
+            else if (i == 4) { // 5th object is sphere
+                glUniform1i(glGetUniformLocation(shaderProgram, "useTexture"), 1);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, sphereTexture);
+                glUniform1i(glGetUniformLocation(shaderProgram, "texture1"), 0);
                 glBindVertexArray(sphereVAO);
                 glDrawElements(GL_TRIANGLES, sphereIndices.size(), GL_UNSIGNED_INT, 0);
             }
             else { // 6th object is cylinder
+                glUniform1i(glGetUniformLocation(shaderProgram, "useTexture"), 1);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, cylinderTexture);
+                glUniform1i(glGetUniformLocation(shaderProgram, "texture1"), 0);
                 glBindVertexArray(cylinderVAO);
                 glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
             }
         }
 
-        // Render ground
+        // Render ground with texture
         glm::mat4 groundModel = glm::mat4(1.0f);
         groundModel = glm::translate(groundModel, glm::vec3(0.0f, -0.5f, 0.0f));
         groundModel = glm::scale(groundModel, glm::vec3(20.0f, 0.1f, 20.0f));
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(groundModel));
+        glUniform1i(glGetUniformLocation(shaderProgram, "useTexture"), 1);
+        glUniform1i(glGetUniformLocation(shaderProgram, "isGround"), 1); // This is ground
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, groundTexture);
+        glUniform1i(glGetUniformLocation(shaderProgram, "texture1"), 0);
+
         glBindVertexArray(cubeVAO);
         glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
 
@@ -859,6 +1119,10 @@ int main() {
     glDeleteBuffers(1, &cubeEBO);
     glDeleteBuffers(1, &sphereEBO);
     glDeleteBuffers(1, &cylinderEBO);
+    glDeleteTextures(1, &cubeTexture);
+    glDeleteTextures(1, &sphereTexture);
+    glDeleteTextures(1, &cylinderTexture);
+    glDeleteTextures(1, &groundTexture);
     glDeleteProgram(shaderProgram);
 
     glfwTerminate();
