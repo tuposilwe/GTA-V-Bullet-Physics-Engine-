@@ -1057,7 +1057,7 @@ void processInput(GLFWwindow* window) {
         LoadedModel newModel;
 
         // Change this path to your actual model file
-        std::string modelPath = "grindstone/source/model.fbx"; // Change this path!
+        std::string modelPath = "dragon/scene.gltf"; // Change this path!
         newModel.model.loadModel(modelPath);
 
         if (newModel.model.loaded) {
