@@ -1,6 +1,7 @@
 #include <iostream>
 #include <vector>
 #include <cmath>
+#include <map>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
@@ -9,6 +10,11 @@
 #include <btBulletDynamicsCommon.h>
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb/stb_image.h"
+
+// Assimp includes
+#include <assimp/Importer.hpp>
+#include <assimp/scene.h>
+#include <assimp/postprocess.h>
 
 // Window dimensions
 unsigned int SCR_WIDTH = 800;
@@ -49,6 +55,279 @@ bool lightMoving = false;
 // Shadow properties
 bool shadowsEnabled = true;
 float shadowBias = 0.005f;
+
+// Key states
+bool lKeyPressed = false;
+bool tKeyPressed = false;
+bool mKeyPressed = false;
+
+
+
+// Model class to handle Assimp model loading
+struct Model {
+    struct Mesh {
+        unsigned int VAO, VBO, EBO;
+        unsigned int indexCount;
+        unsigned int materialIndex;
+    };
+
+    struct Material {
+        glm::vec3 diffuseColor;
+        unsigned int diffuseTexture;
+        bool hasTexture;
+    };
+
+    std::vector<Mesh> meshes;
+    std::vector<Material> materials;
+    std::string directory;
+    bool loaded = false;
+    std::string name;
+
+    void loadModel(const std::string& path) {
+        Assimp::Importer importer;
+        const aiScene* scene = importer.ReadFile(path,
+            aiProcess_Triangulate |
+            aiProcess_FlipUVs |
+            aiProcess_CalcTangentSpace |
+            aiProcess_GenNormals);
+
+        if (!scene || scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE || !scene->mRootNode) {
+            std::cout << "ERROR::ASSIMP:: " << importer.GetErrorString() << std::endl;
+            return;
+        }
+
+        directory = path.substr(0, path.find_last_of('/'));
+        name = path.substr(path.find_last_of('/') + 1);
+        processNode(scene->mRootNode, scene);
+        loadMaterials(scene);
+        loaded = true;
+
+        std::cout << "Loaded model: " << path << std::endl;
+        std::cout << " - Meshes: " << meshes.size() << std::endl;
+        std::cout << " - Materials: " << materials.size() << std::endl;
+    }
+
+    void render(unsigned int shaderProgram) {
+        if (!loaded) return;
+
+        for (auto& mesh : meshes) {
+            auto& material = materials[mesh.materialIndex];
+
+            glUniform1i(glGetUniformLocation(shaderProgram, "useTexture"), material.hasTexture);
+            glUniform3fv(glGetUniformLocation(shaderProgram, "materialColor"), 1, glm::value_ptr(material.diffuseColor));
+
+            if (material.hasTexture) {
+                glActiveTexture(GL_TEXTURE1);
+                glBindTexture(GL_TEXTURE_2D, material.diffuseTexture);
+                glUniform1i(glGetUniformLocation(shaderProgram, "texture1"), 1);
+            }
+
+            glBindVertexArray(mesh.VAO);
+            glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, 0);
+        }
+    }
+
+    void renderShadow(unsigned int shadowShader) {
+        if (!loaded) return;
+
+        for (auto& mesh : meshes) {
+            glBindVertexArray(mesh.VAO);
+            glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, 0);
+        }
+    }
+
+private:
+    void processNode(aiNode* node, const aiScene* scene) {
+        // Process each mesh located at the current node
+        for (unsigned int i = 0; i < node->mNumMeshes; i++) {
+            aiMesh* mesh = scene->mMeshes[node->mMeshes[i]];
+            meshes.push_back(processMesh(mesh, scene));
+        }
+
+        // Process each of the children nodes
+        for (unsigned int i = 0; i < node->mNumChildren; i++) {
+            processNode(node->mChildren[i], scene);
+        }
+    }
+
+    Mesh processMesh(aiMesh* mesh, const aiScene* scene) {
+        std::vector<float> vertices;
+        std::vector<unsigned int> indices;
+
+        // Process vertices
+        for (unsigned int i = 0; i < mesh->mNumVertices; i++) {
+            // Position
+            vertices.push_back(mesh->mVertices[i].x);
+            vertices.push_back(mesh->mVertices[i].y);
+            vertices.push_back(mesh->mVertices[i].z);
+
+            // Normal
+            if (mesh->HasNormals()) {
+                vertices.push_back(mesh->mNormals[i].x);
+                vertices.push_back(mesh->mNormals[i].y);
+                vertices.push_back(mesh->mNormals[i].z);
+            }
+            else {
+                vertices.push_back(0.0f);
+                vertices.push_back(1.0f);
+                vertices.push_back(0.0f);
+            }
+
+            // Texture coordinates
+            if (mesh->mTextureCoords[0]) {
+                vertices.push_back(mesh->mTextureCoords[0][i].x);
+                vertices.push_back(mesh->mTextureCoords[0][i].y);
+            }
+            else {
+                vertices.push_back(0.0f);
+                vertices.push_back(0.0f);
+            }
+        }
+
+        // Process indices
+        for (unsigned int i = 0; i < mesh->mNumFaces; i++) {
+            aiFace face = mesh->mFaces[i];
+            for (unsigned int j = 0; j < face.mNumIndices; j++) {
+                indices.push_back(face.mIndices[j]);
+            }
+        }
+
+        // Create mesh
+        Mesh result;
+        result.materialIndex = mesh->mMaterialIndex;
+        result.indexCount = indices.size();
+
+        glGenVertexArrays(1, &result.VAO);
+        glGenBuffers(1, &result.VBO);
+        glGenBuffers(1, &result.EBO);
+
+        glBindVertexArray(result.VAO);
+
+        glBindBuffer(GL_ARRAY_BUFFER, result.VBO);
+        glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(float), vertices.data(), GL_STATIC_DRAW);
+
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, result.EBO);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(unsigned int), indices.data(), GL_STATIC_DRAW);
+
+        // Vertex positions
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)0);
+        // Vertex normals
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(3 * sizeof(float)));
+        // Vertex texture coords
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(6 * sizeof(float)));
+
+        glBindVertexArray(0);
+
+        return result;
+    }
+
+    void loadMaterials(const aiScene* scene) {
+        materials.resize(scene->mNumMaterials);
+
+        for (unsigned int i = 0; i < scene->mNumMaterials; i++) {
+            aiMaterial* material = scene->mMaterials[i];
+            Material& mat = materials[i];
+
+            // Default material values
+            mat.diffuseColor = glm::vec3(0.8f, 0.8f, 0.8f);
+            mat.hasTexture = false;
+
+            // Get diffuse color
+            aiColor3D diffuseColor(0.f, 0.f, 0.f);
+            if (material->Get(AI_MATKEY_COLOR_DIFFUSE, diffuseColor) == AI_SUCCESS) {
+                mat.diffuseColor = glm::vec3(diffuseColor.r, diffuseColor.g, diffuseColor.b);
+            }
+
+            // Load diffuse texture
+            if (material->GetTextureCount(aiTextureType_DIFFUSE) > 0) {
+                aiString texturePath;
+                material->GetTexture(aiTextureType_DIFFUSE, 0, &texturePath);
+                std::string fullPath = directory + "/" + texturePath.C_Str();
+                mat.diffuseTexture = loadTexture(fullPath.c_str());
+                mat.hasTexture = true;
+            }
+            else {
+                // Create a default white texture
+                mat.diffuseTexture = createDefaultTexture();
+                mat.hasTexture = true;
+            }
+        }
+    }
+
+    unsigned int loadTexture(const char* path) {
+        unsigned int textureID;
+        glGenTextures(1, &textureID);
+
+        int width, height, nrComponents;
+        unsigned char* data = stbi_load(path, &width, &height, &nrComponents, 0);
+        if (data) {
+            GLenum format;
+            if (nrComponents == 1)
+                format = GL_RED;
+            else if (nrComponents == 3)
+                format = GL_RGB;
+            else if (nrComponents == 4)
+                format = GL_RGBA;
+
+            glBindTexture(GL_TEXTURE_2D, textureID);
+            glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
+            glGenerateMipmap(GL_TEXTURE_2D);
+
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+            stbi_image_free(data);
+            std::cout << "Texture loaded: " << path << std::endl;
+        }
+        else {
+            std::cout << "Texture failed to load: " << path << std::endl;
+            stbi_image_free(data);
+            textureID = createDefaultTexture();
+        }
+
+        return textureID;
+    }
+
+    unsigned int createDefaultTexture() {
+        unsigned int textureID;
+        glGenTextures(1, &textureID);
+
+        const int width = 2;
+        const int height = 2;
+        unsigned char data[] = {
+            255, 255, 255, 255,
+            255, 255, 255, 255,
+            255, 255, 255, 255,
+            255, 255, 255, 255
+        };
+
+        glBindTexture(GL_TEXTURE_2D, textureID);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+        glGenerateMipmap(GL_TEXTURE_2D);
+
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+        return textureID;
+    }
+};
+
+// Model management
+struct LoadedModel {
+    Model model;
+    int physicsIndex = -1;  // Index in physics world
+    bool active = false;
+};
+
+std::vector<LoadedModel> loadedModels;
+int currentModelIndex = -1;
 
 // Physics world management
 struct PhysicsWorld {
@@ -160,6 +439,30 @@ struct PhysicsWorld {
 
         dynamicsWorld->addRigidBody(cylinderBody);
         rigidBodies.push_back(cylinderBody);
+    }
+
+    int addModel(const glm::vec3& position, float mass = 1.0f) {
+        // Create a box collision shape for the model
+        btCollisionShape* modelShape = new btBoxShape(btVector3(1.0f, 1.0f, 1.0f));
+        btDefaultMotionState* modelMotionState = new btDefaultMotionState(
+            btTransform(btQuaternion(0, 0, 0, 1),
+                btVector3(position.x, position.y, position.z)));
+
+        btScalar modelMass = mass;
+        btVector3 modelInertia(0, 0, 0);
+        if (mass > 0.0f) {
+            modelShape->calculateLocalInertia(modelMass, modelInertia);
+        }
+
+        btRigidBody::btRigidBodyConstructionInfo modelCI(modelMass, modelMotionState, modelShape, modelInertia);
+        btRigidBody* modelBody = new btRigidBody(modelCI);
+        modelBody->setRestitution(0.4f);
+        modelBody->setFriction(0.5f);
+
+        dynamicsWorld->addRigidBody(modelBody);
+        rigidBodies.push_back(modelBody);
+
+        return rigidBodies.size() - 1; // Return the index of the new body
     }
 
     glm::vec3 screenToWorld(const glm::vec2& screenPos, const glm::mat4& view, const glm::mat4& projection) {
@@ -326,6 +629,8 @@ struct PhysicsWorld {
 
 PhysicsWorld physicsWorld;
 
+// [Keep all the shader code, texture functions, and other utilities from previous version]
+
 // Shadow mapping vertex shader
 const char* shadowVertexShaderSource = R"(
 #version 330 core
@@ -392,6 +697,7 @@ in vec4 FragPosLightSpace;
 uniform sampler2D texture1;
 uniform bool useTexture;
 uniform bool isGround;
+uniform vec3 materialColor;
 
 // Shadow properties
 uniform sampler2D shadowMap;
@@ -430,9 +736,6 @@ float ShadowCalculation(vec4 fragPosLightSpace, vec3 normal, vec3 lightDir)
     // Get depth of current fragment from light's perspective
     float currentDepth = projCoords.z;
     
-    // Check if current fragment is in shadow
-    // float shadow = currentDepth - shadowBias > closestDepth ? 1.0 : 0.0;
-    
     // PCF for softer shadows
     float shadow = 0.0;
     vec2 texelSize = 1.0 / textureSize(shadowMap, 0);
@@ -456,7 +759,7 @@ float ShadowCalculation(vec4 fragPosLightSpace, vec3 normal, vec3 lightDir)
 void main()
 {
     // Material color
-    vec3 materialColor;
+    vec3 finalMaterialColor;
     if(useTexture) {
         vec4 texColor = texture(texture1, TexCoord);
         
@@ -467,13 +770,9 @@ void main()
             texColor.rgb *= 0.8;
         }
         
-        materialColor = texColor.rgb;
+        finalMaterialColor = texColor.rgb;
     } else {
-        if(isGround) {
-            materialColor = vec3(0.3, 0.3, 0.3);
-        } else {
-            materialColor = vec3(0.8, 0.8, 0.8);
-        }
+        finalMaterialColor = materialColor;
     }
     
     // Ambient
@@ -504,7 +803,7 @@ void main()
     // Calculate shadow
     float shadow = ShadowCalculation(FragPosLightSpace, norm, lightDir);
     
-    vec3 lighting = (ambient + (1.0 - shadow) * (diffuse + specular)) * materialColor;
+    vec3 lighting = (ambient + (1.0 - shadow) * (diffuse + specular)) * finalMaterialColor;
     FragColor = vec4(lighting, 1.0);
 }
 )";
@@ -537,9 +836,367 @@ void main()
 }
 )";
 
-// Function to generate sphere vertices with normals and texture coordinates
-void generateSphere(float radius, int sectors, int stacks,
-    std::vector<float>& vertices, std::vector<unsigned int>& indices) {
+// Function to create a checkerboard texture
+unsigned int createCheckerboardTexture(int checkSize = 8) {
+    const int width = 64;
+    const int height = 64;
+    std::vector<unsigned char> data(width * height * 3);
+
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            bool isWhite = ((x / checkSize) + (y / checkSize)) % 2 == 0;
+            int index = (y * width + x) * 3;
+            if (isWhite) {
+                data[index] = 255;
+                data[index + 1] = 255;
+                data[index + 2] = 255;
+            }
+            else {
+                data[index] = 100;
+                data[index + 1] = 100;
+                data[index + 2] = 100;
+            }
+        }
+    }
+
+    unsigned int textureID;
+    glGenTextures(1, &textureID);
+    glBindTexture(GL_TEXTURE_2D, textureID);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, data.data());
+    glGenerateMipmap(GL_TEXTURE_2D);
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    return textureID;
+}
+
+// Function to create a grid texture for the ground
+unsigned int createGridTexture() {
+    const int width = 64;
+    const int height = 64;
+    std::vector<unsigned char> data(width * height * 3);
+
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            bool isGridLine = (x % 8 == 0) || (y % 8 == 0);
+            int index = (y * width + x) * 3;
+
+            if (isGridLine) {
+                data[index] = 80;
+                data[index + 1] = 80;
+                data[index + 2] = 80;
+            }
+            else {
+                data[index] = 200;
+                data[index + 1] = 200;
+                data[index + 2] = 200;
+            }
+        }
+    }
+
+    unsigned int textureID;
+    glGenTextures(1, &textureID);
+    glBindTexture(GL_TEXTURE_2D, textureID);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, data.data());
+    glGenerateMipmap(GL_TEXTURE_2D);
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    return textureID;
+}
+
+void updateCameraVectors() {
+    glm::vec3 front;
+    front.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
+    front.y = sin(glm::radians(pitch));
+    front.z = sin(glm::radians(yaw)) * cos(glm::radians(pitch));
+    cameraFront = glm::normalize(front);
+
+    cameraRight = glm::normalize(glm::cross(cameraFront, glm::vec3(0.0f, 1.0f, 0.0f)));
+    cameraUp = glm::normalize(glm::cross(cameraRight, cameraFront));
+}
+
+void framebuffer_size_callback(GLFWwindow* window, int width, int height) {
+    SCR_WIDTH = width;
+    SCR_HEIGHT = height;
+    glViewport(0, 0, width, height);
+}
+
+void mouse_callback(GLFWwindow* window, double xpos, double ypos) {
+    if (firstMouse) {
+        lastX = xpos;
+        lastY = ypos;
+        firstMouse = false;
+        return;
+    }
+
+    float xoffset = xpos - lastX;
+    float yoffset = lastY - ypos;
+    lastX = xpos;
+    lastY = ypos;
+
+    float sensitivity = 0.1f;
+    xoffset *= sensitivity;
+    yoffset *= sensitivity;
+
+    yaw += xoffset;
+    pitch += yoffset;
+
+    if (pitch > 89.0f) pitch = 89.0f;
+    if (pitch < -89.0f) pitch = -89.0f;
+
+    updateCameraVectors();
+}
+
+void scroll_callback(GLFWwindow* window, double xoffset, double yoffset) {
+    fov -= (float)yoffset;
+    if (fov < 1.0f) fov = 1.0f;
+    if (fov > 45.0f) fov = 45.0f;
+}
+
+void mouse_button_callback(GLFWwindow* window, int button, int action, int mods) {
+    if (button == GLFW_MOUSE_BUTTON_LEFT) {
+        if (action == GLFW_PRESS) {
+            mousePressed = true;
+            double xpos, ypos;
+            glfwGetCursorPos(window, &xpos, &ypos);
+            glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
+            glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 100.0f);
+            physicsWorld.pickObject(glm::vec2(xpos, ypos), view, projection);
+        }
+        else if (action == GLFW_RELEASE) {
+            mousePressed = false;
+            physicsWorld.releasePickedObject();
+        }
+    }
+    else if (button == GLFW_MOUSE_BUTTON_RIGHT) {
+        if (action == GLFW_PRESS) {
+            mouseRightPressed = true;
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        }
+        else if (action == GLFW_RELEASE) {
+            mouseRightPressed = false;
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+            firstMouse = true;
+        }
+    }
+}
+
+void processInput(GLFWwindow* window) {
+    if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
+        glfwSetWindowShouldClose(window, true);
+
+    float cameraSpeed = 5.0f * deltaTime;
+    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
+        cameraPos += cameraSpeed * cameraFront;
+    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
+        cameraPos -= cameraSpeed * cameraFront;
+    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
+        cameraPos -= cameraRight * cameraSpeed;
+    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
+        cameraPos += cameraRight * cameraSpeed;
+    if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
+        cameraPos += cameraUp * cameraSpeed;
+    if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
+        cameraPos -= cameraUp * cameraSpeed;
+
+    // Light controls
+    float lightSpeed = 3.0f * deltaTime;
+    if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)
+        lightPos.y += lightSpeed;
+    if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS)
+        lightPos.y -= lightSpeed;
+    if (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS)
+        lightPos.x -= lightSpeed;
+    if (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS)
+        lightPos.x += lightSpeed;
+    if (glfwGetKey(window, GLFW_KEY_PAGE_UP) == GLFW_PRESS)
+        lightPos.z -= lightSpeed;
+    if (glfwGetKey(window, GLFW_KEY_PAGE_DOWN) == GLFW_PRESS)
+        lightPos.z += lightSpeed;
+
+    // Light intensity controls
+    if (glfwGetKey(window, GLFW_KEY_KP_ADD) == GLFW_PRESS) {
+        lightIntensity += deltaTime;
+        if (lightIntensity > 3.0f) lightIntensity = 3.0f;
+    }
+    if (glfwGetKey(window, GLFW_KEY_KP_SUBTRACT) == GLFW_PRESS) {
+        lightIntensity -= deltaTime;
+        if (lightIntensity < 0.1f) lightIntensity = 0.1f;
+    }
+
+    // Toggle light movement
+    if (glfwGetKey(window, GLFW_KEY_L) == GLFW_PRESS && !lKeyPressed) {
+        lightMoving = !lightMoving;
+        lKeyPressed = true;
+        std::cout << "Light movement: " << (lightMoving ? "ON" : "OFF") << std::endl;
+    }
+    if (glfwGetKey(window, GLFW_KEY_L) == GLFW_RELEASE) {
+        lKeyPressed = false;
+    }
+
+    // Toggle shadows
+    if (glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS && !tKeyPressed) {
+        shadowsEnabled = !shadowsEnabled;
+        tKeyPressed = true;
+        std::cout << "Shadows: " << (shadowsEnabled ? "ON" : "OFF") << std::endl;
+    }
+    if (glfwGetKey(window, GLFW_KEY_T) == GLFW_RELEASE) {
+        tKeyPressed = false;
+    }
+
+    // Load model when M is pressed
+    if (glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS && !mKeyPressed) {
+        // Create a new model
+        LoadedModel newModel;
+
+        // Change this path to your actual model file
+        std::string modelPath = "grindstone/source/model.fbx"; // Change this path!
+        newModel.model.loadModel(modelPath);
+
+        if (newModel.model.loaded) {
+            // Add physics body for the model
+            newModel.physicsIndex = physicsWorld.addModel(glm::vec3(0.0f, 10.0f, 0.0f), 2.0f);
+            newModel.active = true;
+            loadedModels.push_back(newModel);
+            currentModelIndex = loadedModels.size() - 1;
+
+            std::cout << "Successfully loaded model: " << modelPath << std::endl;
+            std::cout << "Model physics index: " << newModel.physicsIndex << std::endl;
+        }
+        else {
+            std::cout << "Failed to load model: " << modelPath << std::endl;
+            std::cout << "Please make sure the model file exists and the path is correct." << std::endl;
+        }
+        mKeyPressed = true;
+    }
+    if (glfwGetKey(window, GLFW_KEY_M) == GLFW_RELEASE) {
+        mKeyPressed = false;
+    }
+
+    if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS) {
+        cameraPos = glm::vec3(0.0f, 5.0f, 15.0f);
+        yaw = -90.0f;
+        pitch = 0.0f;
+        updateCameraVectors();
+        lightPos = glm::vec3(0.0f, 8.0f, 0.0f);
+        lightIntensity = 1.0f;
+    }
+}
+
+unsigned int compileShader(unsigned int type, const char* source) {
+    unsigned int shader = glCreateShader(type);
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+
+    int success;
+    char infoLog[512];
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+    if (!success) {
+        glGetShaderInfoLog(shader, 512, nullptr, infoLog);
+        std::cout << "ERROR::SHADER::COMPILATION_FAILED\n" << infoLog << std::endl;
+    }
+
+    return shader;
+}
+
+unsigned int createShaderProgram(const char* vertexSource, const char* fragmentSource) {
+    unsigned int vertexShader = compileShader(GL_VERTEX_SHADER, vertexSource);
+    unsigned int fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
+
+    unsigned int shaderProgram = glCreateProgram();
+    glAttachShader(shaderProgram, vertexShader);
+    glAttachShader(shaderProgram, fragmentShader);
+    glLinkProgram(shaderProgram);
+
+    int success;
+    char infoLog[512];
+    glGetProgramiv(shaderProgram, GL_LINK_STATUS, &success);
+    if (!success) {
+        glGetProgramInfoLog(shaderProgram, 512, nullptr, infoLog);
+        std::cout << "ERROR::SHADER::PROGRAM::LINKING_FAILED\n" << infoLog << std::endl;
+    }
+
+    glDeleteShader(vertexShader);
+    glDeleteShader(fragmentShader);
+
+    return shaderProgram;
+}
+
+// Function to configure depth map FBO
+void configureDepthMapFBO(unsigned int& depthMapFBO, unsigned int& depthMap) {
+    glGenFramebuffers(1, &depthMapFBO);
+    glGenTextures(1, &depthMap);
+    glBindTexture(GL_TEXTURE_2D, depthMap);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, SHADOW_WIDTH, SHADOW_HEIGHT, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    float borderColor[] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthMap, 0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+// [Keep all the primitive shape vertex data and generation functions]
+
+// Cube vertices with normals and texture coordinates
+float cubeVertices[] = {
+    // positions          // normals           // texture coords
+    -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  0.0f, 0.0f,
+     0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  1.0f, 0.0f,
+     0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  1.0f, 1.0f,
+    -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  0.0f, 1.0f,
+
+    -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,   0.0f, 0.0f,
+     0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,   1.0f, 0.0f,
+     0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,   1.0f, 1.0f,
+    -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,   0.0f, 1.0f,
+
+    -0.5f, -0.5f, -0.5f,  -1.0f, 0.0f, 0.0f,  1.0f, 0.0f,
+    -0.5f, -0.5f,  0.5f,  -1.0f, 0.0f, 0.0f,  0.0f, 0.0f,
+    -0.5f,  0.5f,  0.5f,  -1.0f, 0.0f, 0.0f,  0.0f, 1.0f,
+    -0.5f,  0.5f, -0.5f,  -1.0f, 0.0f, 0.0f,  1.0f, 1.0f,
+
+     0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,   0.0f, 0.0f,
+     0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 0.0f,   1.0f, 0.0f,
+     0.5f,  0.5f,  0.5f,  1.0f, 0.0f, 0.0f,   1.0f, 1.0f,
+     0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,   0.0f, 1.0f,
+
+     -0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,  0.0f, 1.0f,
+      0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,  1.0f, 1.0f,
+      0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,  1.0f, 0.0f,
+     -0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,  0.0f, 0.0f,
+
+     -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,   0.0f, 1.0f,
+      0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,   1.0f, 1.0f,
+      0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,   1.0f, 0.0f,
+     -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,   0.0f, 0.0f
+};
+
+// Cube indices
+unsigned int cubeIndices[] = {
+    0, 1, 2, 2, 3, 0,
+    4, 5, 6, 6, 7, 4,
+    8, 9, 10, 10, 11, 8,
+    12, 13, 14, 14, 15, 12,
+    16, 17, 18, 18, 19, 16,
+    20, 21, 22, 22, 23, 20
+};
+
+// Function to generate sphere vertices and indices
+void generateSphere(float radius, int sectors, int stacks, std::vector<float>& vertices, std::vector<unsigned int>& indices) {
     const float PI = 3.14159265359f;
 
     float x, y, z, xy;
@@ -605,518 +1262,56 @@ void generateSphere(float radius, int sectors, int stacks,
     }
 }
 
-// Cube vertices with normals and texture coordinates (24 vertices - 4 per face)
-float cubeVertices[] = {
-    // positions          // normals           // texture coords
-    // Back face
-    -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  0.0f, 0.0f,
-     0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  1.0f, 0.0f,
-     0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  1.0f, 1.0f,
-    -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  0.0f, 1.0f,
-
-    // Front face
-    -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,   0.0f, 0.0f,
-     0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,   1.0f, 0.0f,
-     0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,   1.0f, 1.0f,
-    -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,   0.0f, 1.0f,
-
-    // Left face
-    -0.5f, -0.5f, -0.5f,  -1.0f, 0.0f, 0.0f,  1.0f, 0.0f,
-    -0.5f, -0.5f,  0.5f,  -1.0f, 0.0f, 0.0f,  0.0f, 0.0f,
-    -0.5f,  0.5f,  0.5f,  -1.0f, 0.0f, 0.0f,  0.0f, 1.0f,
-    -0.5f,  0.5f, -0.5f,  -1.0f, 0.0f, 0.0f,  1.0f, 1.0f,
-
-    // Right face
-     0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,   0.0f, 0.0f,
-     0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 0.0f,   1.0f, 0.0f,
-     0.5f,  0.5f,  0.5f,  1.0f, 0.0f, 0.0f,   1.0f, 1.0f,
-     0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,   0.0f, 1.0f,
-
-     // Bottom face
-     -0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,  0.0f, 1.0f,
-      0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,  1.0f, 1.0f,
-      0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,  1.0f, 0.0f,
-     -0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,  0.0f, 0.0f,
-
-     // Top face
-     -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,   0.0f, 1.0f,
-      0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,   1.0f, 1.0f,
-      0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,   1.0f, 0.0f,
-     -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,   0.0f, 0.0f
-};
-
-// Cube indices (2 triangles per face)
-unsigned int cubeIndices[] = {
-    // Back face
-    0, 1, 2,
-    2, 3, 0,
-    // Front face
-    4, 5, 6,
-    6, 7, 4,
-    // Left face
-    8, 9, 10,
-    10, 11, 8,
-    // Right face
-    12, 13, 14,
-    14, 15, 12,
-    // Bottom face
-    16, 17, 18,
-    18, 19, 16,
-    // Top face
-    20, 21, 22,
-    22, 23, 20
-};
-
-// Cylinder vertices with normals and texture coordinates
+// Cylinder vertices
 float cylinderVertices[] = {
     // positions          // normals           // texture coords
-    // Back face
     -0.5f, -1.0f, -0.5f,  0.0f, 0.0f, -1.0f,  0.0f, 0.0f,
      0.5f, -1.0f, -0.5f,  0.0f, 0.0f, -1.0f,  1.0f, 0.0f,
      0.5f,  1.0f, -0.5f,  0.0f, 0.0f, -1.0f,  1.0f, 1.0f,
     -0.5f,  1.0f, -0.5f,  0.0f, 0.0f, -1.0f,  0.0f, 1.0f,
 
-    // Front face
     -0.5f, -1.0f,  0.5f,  0.0f, 0.0f, 1.0f,   0.0f, 0.0f,
      0.5f, -1.0f,  0.5f,  0.0f, 0.0f, 1.0f,   1.0f, 0.0f,
      0.5f,  1.0f,  0.5f,  0.0f, 0.0f, 1.0f,   1.0f, 1.0f,
     -0.5f,  1.0f,  0.5f,  0.0f, 0.0f, 1.0f,   0.0f, 1.0f,
 
-    // Left face
     -0.5f, -1.0f, -0.5f,  -1.0f, 0.0f, 0.0f,  1.0f, 0.0f,
     -0.5f, -1.0f,  0.5f,  -1.0f, 0.0f, 0.0f,  0.0f, 0.0f,
     -0.5f,  1.0f,  0.5f,  -1.0f, 0.0f, 0.0f,  0.0f, 1.0f,
     -0.5f,  1.0f, -0.5f,  -1.0f, 0.0f, 0.0f,  1.0f, 1.0f,
 
-    // Right face
      0.5f, -1.0f, -0.5f,  1.0f, 0.0f, 0.0f,   0.0f, 0.0f,
      0.5f, -1.0f,  0.5f,  1.0f, 0.0f, 0.0f,   1.0f, 0.0f,
      0.5f,  1.0f,  0.5f,  1.0f, 0.0f, 0.0f,   1.0f, 1.0f,
      0.5f,  1.0f, -0.5f,  1.0f, 0.0f, 0.0f,   0.0f, 1.0f,
 
-     // Bottom face
      -0.5f, -1.0f, -0.5f,  0.0f, -1.0f, 0.0f,  0.0f, 1.0f,
       0.5f, -1.0f, -0.5f,  0.0f, -1.0f, 0.0f,  1.0f, 1.0f,
       0.5f, -1.0f,  0.5f,  0.0f, -1.0f, 0.0f,  1.0f, 0.0f,
      -0.5f, -1.0f,  0.5f,  0.0f, -1.0f, 0.0f,  0.0f, 0.0f,
 
-     // Top face
      -0.5f,  1.0f, -0.5f,  0.0f, 1.0f, 0.0f,   0.0f, 1.0f,
       0.5f,  1.0f, -0.5f,  0.0f, 1.0f, 0.0f,   1.0f, 1.0f,
       0.5f,  1.0f,  0.5f,  0.0f, 1.0f, 0.0f,   1.0f, 0.0f,
      -0.5f,  1.0f,  0.5f,  0.0f, 1.0f, 0.0f,   0.0f, 0.0f
 };
 
-// Cylinder indices (same as cube)
+// Cylinder indices
 unsigned int cylinderIndices[] = {
-    // Back face
-    0, 1, 2,
-    2, 3, 0,
-    // Front face
-    4, 5, 6,
-    6, 7, 4,
-    // Left face
-    8, 9, 10,
-    10, 11, 8,
-    // Right face
-    12, 13, 14,
-    14, 15, 12,
-    // Bottom face
-    16, 17, 18,
-    18, 19, 16,
-    // Top face
-    20, 21, 22,
-    22, 23, 20
+    0, 1, 2, 2, 3, 0,
+    4, 5, 6, 6, 7, 4,
+    8, 9, 10, 10, 11, 8,
+    12, 13, 14, 14, 15, 12,
+    16, 17, 18, 18, 19, 16,
+    20, 21, 22, 22, 23, 20
 };
 
 // Sphere data
 std::vector<float> sphereVertices;
 std::vector<unsigned int> sphereIndices;
 
-// Texture loading function
-unsigned int loadTexture(const char* path) {
-    unsigned int textureID;
-    glGenTextures(1, &textureID);
-
-    int width, height, nrComponents;
-    unsigned char* data = stbi_load(path, &width, &height, &nrComponents, 0);
-    if (data) {
-        GLenum format;
-        if (nrComponents == 1)
-            format = GL_RED;
-        else if (nrComponents == 3)
-            format = GL_RGB;
-        else if (nrComponents == 4)
-            format = GL_RGBA;
-
-        glBindTexture(GL_TEXTURE_2D, textureID);
-        glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
-        glGenerateMipmap(GL_TEXTURE_2D);
-
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-        stbi_image_free(data);
-        std::cout << "Texture loaded successfully: " << path << std::endl;
-    }
-    else {
-        std::cout << "Texture failed to load at path: " << path << std::endl;
-        stbi_image_free(data);
-    }
-
-    return textureID;
-}
-
-// Function to create a checkerboard texture programmatically
-unsigned int createCheckerboardTexture(int checkSize = 8) {
-    const int width = 64;
-    const int height = 64;
-    std::vector<unsigned char> data(width * height * 3);
-
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            bool isWhite = ((x / checkSize) + (y / checkSize)) % 2 == 0;
-            int index = (y * width + x) * 3;
-            if (isWhite) {
-                data[index] = 255;     // R
-                data[index + 1] = 255; // G
-                data[index + 2] = 255; // B
-            }
-            else {
-                data[index] = 100;     // R
-                data[index + 1] = 100; // G
-                data[index + 2] = 100; // B
-            }
-        }
-    }
-
-    unsigned int textureID;
-    glGenTextures(1, &textureID);
-    glBindTexture(GL_TEXTURE_2D, textureID);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, data.data());
-    glGenerateMipmap(GL_TEXTURE_2D);
-
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-    return textureID;
-}
-
-// Function to create a grid texture for the ground
-unsigned int createGridTexture() {
-    const int width = 64;
-    const int height = 64;
-    std::vector<unsigned char> data(width * height * 3);
-
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            bool isGridLine = (x % 8 == 0) || (y % 8 == 0);
-            int index = (y * width + x) * 3;
-
-            if (isGridLine) {
-                // Grid lines - dark gray
-                data[index] = 80;
-                data[index + 1] = 80;
-                data[index + 2] = 80;
-            }
-            else {
-                // Base color - light gray
-                data[index] = 200;
-                data[index + 1] = 200;
-                data[index + 2] = 200;
-            }
-        }
-    }
-
-    unsigned int textureID;
-    glGenTextures(1, &textureID);
-    glBindTexture(GL_TEXTURE_2D, textureID);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, data.data());
-    glGenerateMipmap(GL_TEXTURE_2D);
-
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-    return textureID;
-}
-
-void updateCameraVectors() {
-    glm::vec3 front;
-    front.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
-    front.y = sin(glm::radians(pitch));
-    front.z = sin(glm::radians(yaw)) * cos(glm::radians(pitch));
-    cameraFront = glm::normalize(front);
-
-    cameraRight = glm::normalize(glm::cross(cameraFront, glm::vec3(0.0f, 1.0f, 0.0f)));
-    cameraUp = glm::normalize(glm::cross(cameraRight, cameraFront));
-}
-
-void framebuffer_size_callback(GLFWwindow* window, int width, int height) {
-    SCR_WIDTH = width;
-    SCR_HEIGHT = height;
-    glViewport(0, 0, width, height);
-    std::cout << "Window resized to: " << width << "x" << height << std::endl;
-}
-
-void mouse_callback(GLFWwindow* window, double xpos, double ypos) {
-    if (firstMouse) {
-        lastX = xpos;
-        lastY = ypos;
-        firstMouse = false;
-        return;
-    }
-
-    float xoffset = xpos - lastX;
-    float yoffset = lastY - ypos;
-    lastX = xpos;
-    lastY = ypos;
-
-    float sensitivity = 0.1f;
-    xoffset *= sensitivity;
-    yoffset *= sensitivity;
-
-    yaw += xoffset;
-    pitch += yoffset;
-
-    if (pitch > 89.0f)
-        pitch = 89.0f;
-    if (pitch < -89.0f)
-        pitch = -89.0f;
-
-    updateCameraVectors();
-}
-
-void scroll_callback(GLFWwindow* window, double xoffset, double yoffset) {
-    fov -= (float)yoffset;
-    if (fov < 1.0f)
-        fov = 1.0f;
-    if (fov > 45.0f)
-        fov = 45.0f;
-}
-
-void mouse_button_callback(GLFWwindow* window, int button, int action, int mods) {
-    if (button == GLFW_MOUSE_BUTTON_LEFT) {
-        if (action == GLFW_PRESS) {
-            mousePressed = true;
-
-            double xpos, ypos;
-            glfwGetCursorPos(window, &xpos, &ypos);
-
-            glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
-            glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 100.0f);
-
-            physicsWorld.pickObject(glm::vec2(xpos, ypos), view, projection);
-        }
-        else if (action == GLFW_RELEASE) {
-            mousePressed = false;
-            physicsWorld.releasePickedObject();
-        }
-    }
-    else if (button == GLFW_MOUSE_BUTTON_RIGHT) {
-        if (action == GLFW_PRESS) {
-            mouseRightPressed = true;
-            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-        }
-        else if (action == GLFW_RELEASE) {
-            mouseRightPressed = false;
-            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-            firstMouse = true;
-        }
-    }
-}
-
-// Add these global variables to track key states
-bool lKeyPressed = false;
-bool tKeyPressed = false;
-
-// Modify the processInput function
-void processInput(GLFWwindow* window) {
-    if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
-        glfwSetWindowShouldClose(window, true);
-
-    float cameraSpeed = 5.0f * deltaTime;
-    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
-        cameraPos += cameraSpeed * cameraFront;
-    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
-        cameraPos -= cameraSpeed * cameraFront;
-    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
-        cameraPos -= cameraRight * cameraSpeed;
-    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
-        cameraPos += cameraRight * cameraSpeed;
-    if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
-        cameraPos += cameraUp * cameraSpeed;
-    if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
-        cameraPos -= cameraUp * cameraSpeed;
-
-    // Light controls
-    float lightSpeed = 3.0f * deltaTime;
-    if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)
-        lightPos.y += lightSpeed;
-    if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS)
-        lightPos.y -= lightSpeed;
-    if (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS)
-        lightPos.x -= lightSpeed;
-    if (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS)
-        lightPos.x += lightSpeed;
-    if (glfwGetKey(window, GLFW_KEY_PAGE_UP) == GLFW_PRESS)
-        lightPos.z -= lightSpeed;
-    if (glfwGetKey(window, GLFW_KEY_PAGE_DOWN) == GLFW_PRESS)
-        lightPos.z += lightSpeed;
-
-    // Light intensity controls
-    if (glfwGetKey(window, GLFW_KEY_KP_ADD) == GLFW_PRESS) {
-        lightIntensity += deltaTime;
-        if (lightIntensity > 3.0f) lightIntensity = 3.0f;
-    }
-    if (glfwGetKey(window, GLFW_KEY_KP_SUBTRACT) == GLFW_PRESS) {
-        lightIntensity -= deltaTime;
-        if (lightIntensity < 0.1f) lightIntensity = 0.1f;
-    }
-
-    // Toggle light movement - FIXED
-    if (glfwGetKey(window, GLFW_KEY_L) == GLFW_PRESS && !lKeyPressed) {
-        lightMoving = !lightMoving;
-        lKeyPressed = true;
-        std::cout << "Light movement: " << (lightMoving ? "ON" : "OFF") << std::endl;
-    }
-    if (glfwGetKey(window, GLFW_KEY_L) == GLFW_RELEASE) {
-        lKeyPressed = false;
-    }
-
-    // Toggle shadows - FIXED
-    if (glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS && !tKeyPressed) {
-        shadowsEnabled = !shadowsEnabled;
-        tKeyPressed = true;
-        std::cout << "Shadows: " << (shadowsEnabled ? "ON" : "OFF") << std::endl;
-    }
-    if (glfwGetKey(window, GLFW_KEY_T) == GLFW_RELEASE) {
-        tKeyPressed = false;
-    }
-
-    if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS) {
-        cameraPos = glm::vec3(0.0f, 5.0f, 15.0f);
-        yaw = -90.0f;
-        pitch = 0.0f;
-        updateCameraVectors();
-
-        // Reset light position
-        lightPos = glm::vec3(0.0f, 8.0f, 0.0f);
-        lightIntensity = 1.0f;
-    }
-}
-
-unsigned int compileShader(unsigned int type, const char* source) {
-    unsigned int shader = glCreateShader(type);
-    glShaderSource(shader, 1, &source, nullptr);
-    glCompileShader(shader);
-
-    int success;
-    char infoLog[512];
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
-    if (!success) {
-        glGetShaderInfoLog(shader, 512, nullptr, infoLog);
-        std::cout << "ERROR::SHADER::COMPILATION_FAILED\n" << infoLog << std::endl;
-    }
-
-    return shader;
-}
-
-unsigned int createShaderProgram(const char* vertexSource, const char* fragmentSource) {
-    unsigned int vertexShader = compileShader(GL_VERTEX_SHADER, vertexSource);
-    unsigned int fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
-
-    unsigned int shaderProgram = glCreateProgram();
-    glAttachShader(shaderProgram, vertexShader);
-    glAttachShader(shaderProgram, fragmentShader);
-    glLinkProgram(shaderProgram);
-
-    int success;
-    char infoLog[512];
-    glGetProgramiv(shaderProgram, GL_LINK_STATUS, &success);
-    if (!success) {
-        glGetProgramInfoLog(shaderProgram, 512, nullptr, infoLog);
-        std::cout << "ERROR::SHADER::PROGRAM::LINKING_FAILED\n" << infoLog << std::endl;
-    }
-
-    glDeleteShader(vertexShader);
-    glDeleteShader(fragmentShader);
-
-    return shaderProgram;
-}
-
-// Function to configure depth map FBO
-void configureDepthMapFBO(unsigned int& depthMapFBO, unsigned int& depthMap) {
-    glGenFramebuffers(1, &depthMapFBO);
-
-    // Create depth texture
-    glGenTextures(1, &depthMap);
-    glBindTexture(GL_TEXTURE_2D, depthMap);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, SHADOW_WIDTH, SHADOW_HEIGHT, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-    float borderColor[] = { 1.0f, 1.0f, 1.0f, 1.0f };
-    glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
-
-    // Attach depth texture as FBO's depth buffer
-    glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthMap, 0);
-    glDrawBuffer(GL_NONE);
-    glReadBuffer(GL_NONE);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-}
-
-// Function to render scene to depth map
-void renderSceneToDepthMap(unsigned int shadowShader, unsigned int depthMapFBO,
-    const glm::mat4& lightSpaceMatrix,
-    unsigned int cubeVAO, unsigned int sphereVAO, unsigned int cylinderVAO,
-    const std::vector<unsigned int>& sphereIndices) {
-    glViewport(0, 0, SHADOW_WIDTH, SHADOW_HEIGHT);
-    glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
-    glClear(GL_DEPTH_BUFFER_BIT);
-
-    glUseProgram(shadowShader);
-    glUniformMatrix4fv(glGetUniformLocation(shadowShader, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpaceMatrix));
-
-    // Render all objects
-    for (int i = 0; i < physicsWorld.getObjectCount(); ++i) {
-        glm::mat4 model = physicsWorld.getTransform(i);
-        glUniformMatrix4fv(glGetUniformLocation(shadowShader, "model"), 1, GL_FALSE, glm::value_ptr(model));
-
-        if (i < 4) { // Cubes
-            glBindVertexArray(cubeVAO);
-            glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
-        }
-        else if (i == 4) { // Sphere
-            glBindVertexArray(sphereVAO);
-            glDrawElements(GL_TRIANGLES, sphereIndices.size(), GL_UNSIGNED_INT, 0);
-        }
-        else { // Cylinder
-            glBindVertexArray(cylinderVAO);
-            glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
-        }
-    }
-
-    // Render ground
-    glm::mat4 groundModel = glm::mat4(1.0f);
-    groundModel = glm::translate(groundModel, glm::vec3(0.0f, -0.5f, 0.0f));
-    groundModel = glm::scale(groundModel, glm::vec3(20.0f, 0.1f, 20.0f));
-    glUniformMatrix4fv(glGetUniformLocation(shadowShader, "model"), 1, GL_FALSE, glm::value_ptr(groundModel));
-    glBindVertexArray(cubeVAO);
-    glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-}
-
 int main() {
-    std::cout << "Starting application..." << std::endl;
+    std::cout << "Starting application with Assimp model loading..." << std::endl;
     std::cout << "Controls:" << std::endl;
     std::cout << "  - WASD: Move camera" << std::endl;
     std::cout << "  - Space/Shift: Move up/down" << std::endl;
@@ -1129,6 +1324,7 @@ int main() {
     std::cout << "  - +/-: Increase/decrease light intensity" << std::endl;
     std::cout << "  - L: Toggle automatic light movement" << std::endl;
     std::cout << "  - T: Toggle shadows on/off" << std::endl;
+    std::cout << "  - M: Load a model (change path in code)" << std::endl;
     std::cout << "  - ESC: Quit" << std::endl;
 
     if (!glfwInit()) {
@@ -1144,7 +1340,7 @@ int main() {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
 
-    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Physics Sandbox - Shadows & Single Point Light", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Physics Sandbox - Assimp Model Loading", nullptr, nullptr);
     if (!window) {
         std::cout << "Failed to create GLFW window" << std::endl;
         glfwTerminate();
@@ -1170,20 +1366,17 @@ int main() {
     unsigned int shadowShaderProgram = createShaderProgram(shadowVertexShaderSource, shadowFragmentShaderSource);
     unsigned int lightBulbShaderProgram = createShaderProgram(lightBulbVertexShaderSource, lightBulbFragmentShaderSource);
 
-    // Generate real sphere geometry with texture coordinates
+    // Generate sphere geometry
     std::cout << "Generating sphere geometry..." << std::endl;
     generateSphere(1.0f, 36, 18, sphereVertices, sphereIndices);
-    std::cout << "Sphere vertices: " << sphereVertices.size() / 8 << std::endl;
-    std::cout << "Sphere indices: " << sphereIndices.size() << std::endl;
 
     // Create textures
-    std::cout << "Creating textures..." << std::endl;
     unsigned int cubeTexture = createCheckerboardTexture(4);
     unsigned int sphereTexture = createCheckerboardTexture(8);
     unsigned int cylinderTexture = createCheckerboardTexture(6);
     unsigned int groundTexture = createGridTexture();
 
-    // Set up vertex data and buffers for different shapes using EBOs
+    // Set up vertex data and buffers for primitive shapes
     unsigned int cubeVAO, cubeVBO, cubeEBO;
     glGenVertexArrays(1, &cubeVAO);
     glGenBuffers(1, &cubeVBO);
@@ -1235,7 +1428,7 @@ int main() {
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(6 * sizeof(float)));
     glEnableVertexAttribArray(2);
 
-    // Light bulb VAO (simple cube)
+    // Light bulb VAO
     unsigned int lightVAO, lightVBO, lightEBO;
     glGenVertexArrays(1, &lightVAO);
     glGenBuffers(1, &lightVBO);
@@ -1253,18 +1446,14 @@ int main() {
     unsigned int depthMapFBO, depthMap;
     configureDepthMapFBO(depthMapFBO, depthMap);
 
-    std::cout << "OpenGL setup completed successfully!" << std::endl;
-    std::cout << "Using real sphere geometry with " << sphereIndices.size() << " triangles" << std::endl;
-
     if (!physicsWorld.init()) {
         std::cout << "Failed to initialize physics. Exiting." << std::endl;
         glfwTerminate();
         return -1;
     }
 
-    // Light animation
+    // Main loop
     float lightTime = 0.0f;
-
     while (!glfwWindowShouldClose(window)) {
         float currentFrame = glfwGetTime();
         deltaTime = currentFrame - lastFrame;
@@ -1300,8 +1489,51 @@ int main() {
         glm::mat4 lightView = glm::lookAt(lightPos, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
         glm::mat4 lightSpaceMatrix = lightProjection * lightView;
 
-        renderSceneToDepthMap(shadowShaderProgram, depthMapFBO, lightSpaceMatrix,
-            cubeVAO, sphereVAO, cylinderVAO, sphereIndices);
+        glViewport(0, 0, SHADOW_WIDTH, SHADOW_HEIGHT);
+        glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+        glClear(GL_DEPTH_BUFFER_BIT);
+
+        glUseProgram(shadowShaderProgram);
+        glUniformMatrix4fv(glGetUniformLocation(shadowShaderProgram, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpaceMatrix));
+
+        // Render all physics objects to depth map
+        for (int i = 0; i < physicsWorld.getObjectCount(); ++i) {
+            glm::mat4 model = physicsWorld.getTransform(i);
+            glUniformMatrix4fv(glGetUniformLocation(shadowShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
+
+            if (i < 4) {
+                glBindVertexArray(cubeVAO);
+                glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
+            }
+            else if (i == 4) {
+                glBindVertexArray(sphereVAO);
+                glDrawElements(GL_TRIANGLES, sphereIndices.size(), GL_UNSIGNED_INT, 0);
+            }
+            else if (i == 5) {
+                glBindVertexArray(cylinderVAO);
+                glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
+            }
+            // Models are rendered separately below
+        }
+
+        // Render loaded models to depth map
+        for (auto& loadedModel : loadedModels) {
+            if (loadedModel.active && loadedModel.physicsIndex >= 0) {
+                glm::mat4 model = physicsWorld.getTransform(loadedModel.physicsIndex);
+                glUniformMatrix4fv(glGetUniformLocation(shadowShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
+                loadedModel.model.renderShadow(shadowShaderProgram);
+            }
+        }
+
+        // Render ground to depth map
+        glm::mat4 groundModel = glm::mat4(1.0f);
+        groundModel = glm::translate(groundModel, glm::vec3(0.0f, -0.5f, 0.0f));
+        groundModel = glm::scale(groundModel, glm::vec3(20.0f, 0.1f, 20.0f));
+        glUniformMatrix4fv(glGetUniformLocation(shadowShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(groundModel));
+        glBindVertexArray(cubeVAO);
+        glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
         // 2. Then render scene as normal with shadow mapping
         glViewport(0, 0, SCR_WIDTH, SCR_HEIGHT);
@@ -1335,13 +1567,14 @@ int main() {
         glUniform1f(glGetUniformLocation(mainShaderProgram, "light.linear"), 0.09f);
         glUniform1f(glGetUniformLocation(mainShaderProgram, "light.quadratic"), 0.032f);
 
-        // Render objects with textures
+        // Render physics objects with textures
         for (int i = 0; i < physicsWorld.getObjectCount(); ++i) {
             glm::mat4 model = physicsWorld.getTransform(i);
             glUniformMatrix4fv(glGetUniformLocation(mainShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
             glUniform1i(glGetUniformLocation(mainShaderProgram, "isGround"), 0);
+            glUniform3fv(glGetUniformLocation(mainShaderProgram, "materialColor"), 1, glm::value_ptr(glm::vec3(0.8f, 0.8f, 0.8f)));
 
-            if (i < 4) { // First 4 objects are cubes
+            if (i < 4) {
                 glUniform1i(glGetUniformLocation(mainShaderProgram, "useTexture"), 1);
                 glActiveTexture(GL_TEXTURE1);
                 glBindTexture(GL_TEXTURE_2D, cubeTexture);
@@ -1349,7 +1582,7 @@ int main() {
                 glBindVertexArray(cubeVAO);
                 glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
             }
-            else if (i == 4) { // 5th object is sphere
+            else if (i == 4) {
                 glUniform1i(glGetUniformLocation(mainShaderProgram, "useTexture"), 1);
                 glActiveTexture(GL_TEXTURE1);
                 glBindTexture(GL_TEXTURE_2D, sphereTexture);
@@ -1357,7 +1590,7 @@ int main() {
                 glBindVertexArray(sphereVAO);
                 glDrawElements(GL_TRIANGLES, sphereIndices.size(), GL_UNSIGNED_INT, 0);
             }
-            else { // 6th object is cylinder
+            else if (i == 5) {
                 glUniform1i(glGetUniformLocation(mainShaderProgram, "useTexture"), 1);
                 glActiveTexture(GL_TEXTURE1);
                 glBindTexture(GL_TEXTURE_2D, cylinderTexture);
@@ -1365,15 +1598,27 @@ int main() {
                 glBindVertexArray(cylinderVAO);
                 glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
             }
+            // Models are rendered separately below
+        }
+
+        // Render loaded models
+        for (auto& loadedModel : loadedModels) {
+            if (loadedModel.active && loadedModel.physicsIndex >= 0) {
+                glm::mat4 model = physicsWorld.getTransform(loadedModel.physicsIndex);
+                glUniformMatrix4fv(glGetUniformLocation(mainShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
+                glUniform1i(glGetUniformLocation(mainShaderProgram, "isGround"), 0);
+                loadedModel.model.render(mainShaderProgram);
+            }
         }
 
         // Render ground with texture
-        glm::mat4 groundModel = glm::mat4(1.0f);
+        groundModel = glm::mat4(1.0f);
         groundModel = glm::translate(groundModel, glm::vec3(0.0f, -0.5f, 0.0f));
         groundModel = glm::scale(groundModel, glm::vec3(20.0f, 0.1f, 20.0f));
         glUniformMatrix4fv(glGetUniformLocation(mainShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(groundModel));
         glUniform1i(glGetUniformLocation(mainShaderProgram, "useTexture"), 1);
         glUniform1i(glGetUniformLocation(mainShaderProgram, "isGround"), 1);
+        glUniform3fv(glGetUniformLocation(mainShaderProgram, "materialColor"), 1, glm::value_ptr(glm::vec3(0.3f, 0.3f, 0.3f)));
 
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, groundTexture);
@@ -1389,7 +1634,7 @@ int main() {
 
         glm::mat4 lightModel = glm::mat4(1.0f);
         lightModel = glm::translate(lightModel, lightPos);
-        lightModel = glm::scale(lightModel, glm::vec3(0.2f)); // Small bulb
+        lightModel = glm::scale(lightModel, glm::vec3(0.2f));
         glUniformMatrix4fv(glGetUniformLocation(lightBulbShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(lightModel));
         glUniform3fv(glGetUniformLocation(lightBulbShaderProgram, "lightColor"), 1, glm::value_ptr(lightColor * lightIntensity));
 
